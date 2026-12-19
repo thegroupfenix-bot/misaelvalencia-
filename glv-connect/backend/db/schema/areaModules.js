@@ -54,6 +54,12 @@ module.exports = function (db) {
       scope_mode  TEXT NOT NULL DEFAULT 'ADITIVO'
                   CHECK(scope_mode IN ('ADITIVO','ACOTADO')),
       active      INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+      -- GOS-506 · Cuándo se sembró su propuesta inicial de módulos.
+      -- Existe para que la siembra ocurra UNA vez. Sin esto, cada arranque
+      -- volvería a meter con INSERT OR IGNORE los módulos que el dueño
+      -- hubiera quitado a mano, y la pantalla de configuración no serviría
+      -- de nada: lo borrado reaparecería al reiniciar.
+      sembrada_en TEXT,
       created_at  TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -90,5 +96,72 @@ module.exports = function (db) {
   for (const r of db.prepare(
       "SELECT DISTINCT area FROM positions WHERE area IS NOT NULL AND area <> ''").all()) {
     ins.run(r.area, nombre[r.area] || r.area);
+  }
+  // ─── LA MIGRACIÓN, QUE NO ES OPCIONAL ────────────────────────────────────
+  //
+  // `CREATE TABLE IF NOT EXISTS` no agrega columnas a una tabla que ya existe.
+  // La primera versión de esto puso `sembrada_en` dentro del CREATE y nada
+  // más, y cualquier base donde `areas` ya se hubiera creado --la de esta
+  // sesión, sin ir más lejos-- reventaba al arrancar con «no such column».
+  // No era un detalle de pruebas: era exactamente lo que le habría pasado al
+  // servidor del dueño en el primer despliegue después de este cambio.
+  (db.safeAlter || ((sql) => { try { db.exec(sql); } catch { /* ya existe */ } }))(
+    "ALTER TABLE areas ADD COLUMN sembrada_en TEXT");
+
+  // ─── GOS-506 · LA PROPUESTA INICIAL DE MÓDULOS POR ÁREA ──────────────────
+  //
+  // El dueño delegó esto, y con un criterio de una línea:
+  //
+  //   «Define las áreas por especialidad, asigna los módulos.»
+  //
+  // Lo que sigue es ESA propuesta, no una verdad. Se siembra UNA vez por área
+  // --la marca `sembrada_en` lo garantiza-- y a partir de ahí manda la
+  // pantalla: lo que él quite no vuelve al reiniciar.
+  //
+  // EL CRITERIO ES EL SUYO, LITERAL: por especialidad. Cada área recibe los
+  // módulos de su oficio. Un módulo puede estar en DOS áreas cuando las dos lo
+  // ejercen de verdad --`livestock` es de sanidad y de logística, `customs` de
+  // operaciones y de cumplimiento-- y eso no es duplicar: es que el oficio se
+  // comparte. Lo que NO se comparte, por su propia regla, es la plata:
+  // logística no recibe ningún módulo financiero.
+  //
+  // `dashboard` y `tasks` van en todas: son la superficie de trabajo, no un
+  // área.
+  const PROPUESTA = {
+    COMERCIAL: ["agro", "client-reports", "clients", "commercial", "gos-leads",
+                "meat-export", "price-center", "quote-leads", "sco", "fco", "spa"],
+    OPERACIONES: ["cargo-intelligence", "control-tower", "customs", "operations",
+                  "operations-logistics", "operations-spine", "port-ops",
+                  "procurement", "tariffs", "vessel-charter", "visual-evidence",
+                  "livestock"],
+    FINANZAS: ["accounting", "cash-documents", "einvoicing", "finance", "payroll",
+               "purchase-support", "withholdings", "spa"],
+    SANIDAD: ["livestock", "visual-evidence", "doc-support"],
+    CUMPLIMIENTO: ["audit", "authority", "doc-support", "management", "customs"],
+    RECURSOS_HUMANOS: ["payroll", "admin-users", "usuarios"],
+    SEGURIDAD: ["sst", "visual-evidence"],
+    DIRECCION: ["commercial", "finance", "operations", "operations-spine",
+                "control-tower", "audit", "authority", "management",
+                "admin-access", "admin-security"],
+    MEDIA: ["media-center", "admin-images", "visual-evidence"],
+  };
+  const SIEMPRE = ["dashboard", "tasks"];
+
+  const existe = db.prepare("SELECT 1 FROM modules WHERE code = ?");
+  const sembrar = db.prepare(
+    "INSERT OR IGNORE INTO area_modules (area_code, module_code) VALUES (?,?)");
+  const marcar = db.prepare(
+    "UPDATE areas SET sembrada_en = datetime('now') WHERE code = ?");
+
+  for (const [area, codigos] of Object.entries(PROPUESTA)) {
+    const fila = db.prepare("SELECT sembrada_en FROM areas WHERE code = ?").get(area);
+    if (!fila || fila.sembrada_en) continue;   // no existe, o ya se sembró
+    for (const c of new Set([...codigos, ...SIEMPRE])) {
+      // Un módulo que no está en el catálogo se SALTA en silencio y no se
+      // inventa: sembrar un código inexistente dejaría al área con un acceso
+      // que nunca se puede usar y nadie sabría por qué.
+      if (existe.get(c)) sembrar.run(area, c);
+    }
+    marcar.run(area);
   }
 };

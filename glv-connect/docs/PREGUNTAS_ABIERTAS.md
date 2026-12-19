@@ -2055,3 +2055,94 @@ conceder la facultad —lo pide el motor— y no se compara al habilitar.
 **Lo que necesito de usted, en una línea:** ¿el coordinador que puede
 habilitar hasta cincuenta millones de pago puede habilitar un exceso de
 cualquier tamaño, o debería toparse con el mismo límite?
+
+---
+
+# RESPUESTAS DEL DUEÑO · 19 de diciembre de 2026 · segunda tanda
+
+## ~~P70~~ — CONTESTADA · la tolerancia NO es un número: es una por etapa
+
+El dueño entregó el marco legal completo. Lo transcribo porque cambia la forma
+de lo construido, no solo el valor.
+
+### 1 · Descargue de buque y control aduanero (puerto)
+
+**Decreto 1165 de 2019 y normas reglamentarias.** Para mercancías a granel la
+DIAN admite **hasta el 5 %** de diferencia de peso —**faltantes o excesos**—
+respecto a lo manifestado en el documento de transporte.
+
+Y no basta con estar dentro del 5 %: debe **justificarse técnicamente** por la
+naturaleza del producto —higroscopicidad, volatilidad, manipulación mecánica,
+condiciones atmosféricas— y **certificarse** con pesaje en básculas portuarias
+autorizadas o inspección de calados (*draft survey*).
+
+También aplican los Reglamentos de Condiciones Técnicas de Operación de cada
+sociedad portuaria (SuperTransporte) y el **Código IMSBC** (DIMAR): la urea es
+carga sólida a granel del Grupo C, con controles de humedad y estiba.
+
+### 2 · Transporte terrestre en camiones
+
+**Código de Comercio, artículos 1010 a 1035.** El transportador responde por la
+pérdida total o parcial desde que recibe hasta que entrega, **salvo merma
+natural** propia de la mercancía o vicio propio.
+
+La ley **no fija un número** para camiones. En la práctica se pacta
+contractualmente y en pólizas **entre 0,2 % y 0,5 % por trayecto terrestre**,
+siempre respaldado por tiquetes de báscula certificada en origen y destino.
+
+### 3 · Ensacado y bultos
+
+**Resolución SIC 32209 de 2020** (control metrológico de preempacados): fija
+los errores máximos permitidos —deficiencias tolerables **T1 y T2**— para que
+el promedio del lote cumpla el peso nominal. No es un porcentaje único.
+
+**Resolución ICA 150 de 2003 y NTC 1061**: empaques resistentes y herméticos,
+con tolerancias de peso neto y de composición garantizada (46 % N).
+
+### LO QUE ESTO CAMBIA EN EL SISTEMA
+
+Yo había construido `toleranciaPct(doc)` devolviendo **un** número. **Es la
+forma equivocada.** La tolerancia depende de la **etapa**: no es lo mismo lo
+que admite la aduana al descargar el buque que lo que se pacta por un trayecto
+terrestre, ni lo que la SIC exige en una línea de ensacado.
+
+Y hay algo que el sistema puede hacer y antes no: **guardar el fundamento
+legal junto al porcentaje**, para que cuando alguien pregunte de dónde sale ese
+5 % la respuesta esté en la pantalla y no en la cabeza de alguien.
+
+### LO QUE TODAVÍA TENGO QUE PREGUNTAR, Y NO VOY A SUPONER
+
+**(a) El 5 % de la DIAN es contra el DOCUMENTO DE TRANSPORTE, no contra el
+contrato.** Son dos bases distintas. La P72 bloquea cuando se pasa de **lo
+contratado**. ¿Esa tolerancia de contrato es también 5 %, o es otra cosa que
+quedará escrita cuando reestructuren el contrato?
+
+**(b) Para el trayecto terrestre dio un rango, 0,2 % a 0,5 %.** Un rango no se
+puede programar: ¿cuál se usa por omisión mientras el contrato no diga otra?
+
+**(c) El ensacado no tiene un porcentaje único** —son las tablas T1/T2 de la
+SIC—. ¿Lo dejamos fuera del control automático por ahora, o lo cargamos?
+
+## ~~P72~~ — CONFIRMADA ENTERA
+
+> «Estoy de acuerdo en todo.»
+
+Esto confirma, además de lo ya construido, las dos decisiones que yo había
+tomado por él **marcándolas como suposiciones**:
+
+- **Una habilitación vale para UN embarque, no para el contrato**, y se gasta
+  al usarla.
+- **P75**: el techo de monto de una facultad no se compara contra el exceso.
+
+Quedan confirmadas, no supuestas.
+
+## ~~P63~~ — DELEGADA EN MÍ
+
+> «Define las áreas por especialidad, asigna los módulos.»
+
+El dueño me encarga la asignación. Lo hago, y lo dejo escrito como **propuesta
+revisable**: él la corrige en la pantalla sin tocar código.
+
+El criterio es el suyo, literal: **por especialidad**. Cada área recibe los
+módulos de su oficio y ninguno más, y lo que cruza entre áreas son soportes y
+avisos —no módulos—, que es lo que él mismo definió al contestar la P63.

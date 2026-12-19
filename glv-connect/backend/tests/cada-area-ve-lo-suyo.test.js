@@ -55,24 +55,80 @@ describe("Cada área ve lo suyo", () => {
 
 // ─── 1 · LO PRIMERO ES NO HABER ROTO NADA ──────────────────────────────────
 
-test("con las áreas recién creadas y VACÍAS, nadie pierde ni gana un módulo", () => {
-  // Ésta es la prueba que más importa de todas, y va primera a propósito.
-  // Agregar un quinto camino al resolutor es justo el cambio que puede dejar
-  // a alguien sin entrar, y «el sistema no deja entrar a nadie» es una
-  // pantalla en blanco por configuración.
+// ─── 1 · LO PRIMERO SIGUE SIENDO NO HABER ROTO NADA ────────────────────────
+
+test("la siembra no le cambia los accesos a nadie HOY, y se mide, no se supone", () => {
+  // GOS-506 · Esta prueba decía «con las áreas VACÍAS nadie pierde ni gana».
+  // Dejó de valer cuando el dueño delegó la asignación --«define las áreas por
+  // especialidad, asigna los módulos»-- y las nueve dejaron de estar vacías.
   //
-  // Las nueve áreas entran al catálogo sin asignaciones, así que el conjunto
-  // sale vacío, no cuenta como configuración explícita, y todo resuelve
-  // igual que antes.
+  // Lo que se mide ahora es lo mismo en el fondo: que agregar un quinto camino
+  // al resolutor no deje a nadie sin entrar. Y la razón por la que hoy no
+  // cambia nada es la que hay que tener escrita, porque es un hallazgo:
+  //
+  //   NINGÚN usuario activo tiene cargo asignado, y el área sale del cargo.
+  //
+  // O sea que la propuesta sembrada está lista y es inerte. Lo que falta no es
+  // mecanismo ni configuración: es asignarle a cada persona su cargo, que es
+  // media hora en la pantalla «Asignar cargos».
   const u = H.seed("area_intacto", "LOGISTICS");
+  const sinCargo = db.prepare("SELECT * FROM users WHERE id=?").get(u.id);
+  assert.equal(sinCargo.position_id, null, "el usuario de prueba arranca sin cargo");
+
+  const antes = modulos(sinCargo);
+  assert.ok(antes.length > 0, "sin cargo sigue viendo lo que su rol permite");
+
+  // Y con un cargo de un área sembrada, ve lo de su área: no queda encerrado.
   db.prepare("UPDATE users SET position_id = ? WHERE id = ?")
     .run(cargo("COORD_LOG_P1", "OPERACIONES"), u.id);
-
-  const antes = modulos({ ...u, position_id: null });
   const con = modulos(db.prepare("SELECT * FROM users WHERE id=?").get(u.id));
-  assert.deepEqual(con, antes,
-    "un área sin módulos no puede cambiarle los accesos a nadie");
-  assert.ok(con.length > 0, "y el usuario sigue viendo algo: no quedó encerrado");
+  assert.ok(con.length > 0, "con cargo tampoco queda encerrado");
+  assert.ok(con.includes("procurement"),
+    "y ve los de su área: OPERACIONES tiene compras e inventario");
+});
+
+test("la propuesta sembrada respeta la regla del dueño: logística no ve plata", () => {
+  // «Al área logística no le importa o no debe ver valores.» Es la frase con
+  // la que él definió el principio, y acá se defiende como regla y no como
+  // comentario: ningún módulo financiero puede estar en OPERACIONES.
+  const deOperaciones = db.prepare(
+    "SELECT module_code FROM area_modules WHERE area_code='OPERACIONES'")
+    .all().map((r) => r.module_code);
+  const financieros = db.prepare(
+    "SELECT code FROM modules WHERE category = 'FINANZAS'").all().map((r) => r.code);
+
+  const colados = deOperaciones.filter((m) => financieros.includes(m));
+  assert.deepEqual(colados, [],
+    "logística no debe ver valores, y estos módulos financieros se colaron " +
+    "en su área: " + colados.join(", "));
+
+  // El contrapeso: FINANZAS sí los tiene. Sin esto, una siembra que no
+  // asignara ningún módulo financiero a nadie pasaría esta prueba.
+  const deFinanzas = db.prepare(
+    "SELECT module_code FROM area_modules WHERE area_code='FINANZAS'")
+    .all().map((r) => r.module_code);
+  assert.ok(deFinanzas.some((m) => financieros.includes(m)),
+    "y finanzas sí tiene los suyos");
+});
+
+test("la siembra ocurre UNA vez: lo que el dueño quite no vuelve al reiniciar", () => {
+  // Sin la marca `sembrada_en`, cada arranque volvería a meter con
+  // INSERT OR IGNORE lo que él hubiera borrado a mano, y la pantalla de
+  // configuración no serviría de nada.
+  const antes = db.prepare(
+    "SELECT COUNT(*) n FROM area_modules WHERE area_code='SANIDAD'").get().n;
+  assert.ok(antes > 0, "SANIDAD arranca con su propuesta");
+
+  db.prepare("DELETE FROM area_modules WHERE area_code='SANIDAD'").run();
+  require("../db/schema/areaModules")(db);   // simula el siguiente arranque
+
+  assert.equal(
+    db.prepare("SELECT COUNT(*) n FROM area_modules WHERE area_code='SANIDAD'").get().n,
+    0, "lo borrado NO puede reaparecer al reiniciar");
+
+  // Se restaura para no dejarle el estado roto a las demás pruebas.
+  db.prepare("UPDATE areas SET sembrada_en = NULL WHERE code='SANIDAD'").run();
+  require("../db/schema/areaModules")(db);
 });
 
 test("las nueve áreas que los cargos ya declaraban están en el catálogo", () => {
@@ -142,29 +198,35 @@ test("un área ACOTADA ve SOLO lo suyo: los módulos del rol no se suman encima"
   // «Solo ve lo que se le asigna» no se logra sumando. Sin el modo acotado,
   // los módulos del rol se agregarían y el área no acotaría nada: sería una
   // función que parece hacer algo y no lo hace.
+  //
+  // GOS-506 · Desde que la propuesta está sembrada, el área ya trae sus
+  // módulos, así que lo que se comprueba es que NO aparezca nada ajeno: ni
+  // más ni menos que los suyos y los de base.
   const u = H.seed("area_acotada", "LOGISTICS");
-  const pos = cargo("OPERARIO_P4", "SEGURIDAD");
-  db.prepare("UPDATE users SET position_id = ? WHERE id = ?").run(pos, u.id);
-
-  const uno = db.prepare("SELECT code FROM modules WHERE min_level > 0 LIMIT 1").get().code;
-  db.prepare("INSERT INTO area_modules (area_code, module_code) VALUES ('SEGURIDAD', ?)")
-    .run(uno);
+  db.prepare("UPDATE users SET position_id = ? WHERE id = ?")
+    .run(cargo("OPERARIO_P4", "SEGURIDAD"), u.id);
   db.prepare("UPDATE areas SET scope_mode='ACOTADO' WHERE code='SEGURIDAD'").run();
 
-  const ve = modulos(db.prepare("SELECT * FROM users WHERE id=?").get(u.id));
-  assert.ok(ve.includes(uno), "tiene que ver el suyo");
+  const suyos = db.prepare(
+    "SELECT module_code FROM area_modules WHERE area_code='SEGURIDAD'")
+    .all().map((r) => r.module_code);
+  assert.ok(suyos.length > 0, "SEGURIDAD tiene su propuesta sembrada");
 
-  // Los de nivel cero son la base de la aplicación --perfil, avisos-- y
-  // siguen visibles a propósito: quitarlos dejaría a la persona sin poder ni
-  // cambiar su contraseña.
+  // Los de nivel cero son la base de la aplicación y siguen visibles a
+  // propósito: quitarlos dejaría a la persona sin poder ni cambiar su
+  // contraseña.
   const base = db.prepare("SELECT code FROM modules WHERE min_level = 0").all()
     .map((r) => r.code);
+
+  const ve = modulos(db.prepare("SELECT * FROM users WHERE id=?").get(u.id));
+  for (const c of suyos) {
+    assert.ok(ve.includes(c), `tiene que ver ${c}, que es de su área`);
+  }
   for (const c of ve) {
-    assert.ok(c === uno || base.includes(c),
-      `un área acotada no debería mostrar ${c}, que no es suyo ni es de base`);
+    assert.ok(suyos.includes(c) || base.includes(c),
+      `un área acotada no debería mostrar ${c}, que no es suyo ni de base`);
   }
 
-  db.prepare("DELETE FROM area_modules WHERE area_code='SEGURIDAD'").run();
   db.prepare("UPDATE areas SET scope_mode='ADITIVO' WHERE code='SEGURIDAD'").run();
 });
 
