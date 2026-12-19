@@ -165,8 +165,19 @@ test('el costo va con la moneda de SU fila, no con una fija', async () => {
   // quien conozca la operación.
   const { page, ctx } = await abrir();
   try {
-    const cop = await page.getByText(/4\.500/).count();
-    assert.ok(cop > 0, 'falta el costo en pesos de la primera fila');
+    // GOS-508 · SE ESPERA LA FILA, NO SE CUENTA Y YA.
+    //
+    // Acá había `getByText(...).count()`, y `count()` NO espera: devuelve lo
+    // que haya en el DOM en ese instante. Si la tabla todavía no se dibujó,
+    // cuenta cero y la prueba falla sin que nada esté mal.
+    //
+    // Fallaba una de cada cuatro corridas. Una prueba inestable es un defecto
+    // en sí misma: enseña a volver a correrla hasta que pase, y así es como
+    // se acaba ignorando una falla de verdad. La de abajo, la del dólar, ya
+    // usaba `waitFor` --por eso nunca falló-- así que la diferencia estaba a
+    // la vista en el mismo bloque.
+    const cop = page.getByText(/4\.500/).first();
+    await cop.waitFor({ timeout: 10000 });
 
     const usd = page.getByText(/12,50/).first();
     await usd.waitFor({ timeout: 10000 });

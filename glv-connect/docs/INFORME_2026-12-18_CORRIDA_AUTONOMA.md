@@ -1,5 +1,17 @@
 # Informe de la corrida autónoma · 17 y 18 de diciembre de 2026
 
+> ## ⚠ HAY UNO MÁS NUEVO
+>
+> **`INFORME_2026-12-19_LA_UREA.md`** es el documento al día. Éste sigue
+> valiendo para entender cómo se llegó hasta acá, pero donde los dos digan
+> cosas distintas, **manda el otro**.
+>
+> En particular, tres cifras de este informe resultaron equivocadas y están
+> corregidas allá: las «38 pantallas sin camino» eran cuatro, los «21
+> componentes rotos en oscuro» no producían ningún defecto visible, y las «8
+> pantallas frágiles» eran en realidad 44.
+
+
 Veinticuatro commits, trece solicitudes de incorporación, todas fusionadas en
 `main` con la verificación en verde. Usted no vio ninguna: salieron de los
 ciclos automáticos mientras no había nadie del otro lado.
