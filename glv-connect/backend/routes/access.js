@@ -312,6 +312,78 @@ router.delete("/positions/:id", requireLevel(90), (req, res) => {
   }
 });
 
+// ─── GOS-504 · LAS ÁREAS Y SUS MÓDULOS ──────────────────────────────────────
+//
+//   «Cada funcionario ve lo suyo nada más, cada área solo ve lo que se le
+//    asigna y corresponde a su área.»
+//
+// Mismo molde que los cargos y los roles, a propósito: una tercera forma de
+// decir «asignar módulos» obligaria a mantener tres caminos que hacen lo
+// mismo. El área no es una entidad nueva --`positions.area` ya agrupaba los
+// cargos-- sino un catálogo con nombre legible y sus módulos.
+router.get("/areas", requireLevel(75), (_req, res) => {
+  try {
+    const areas = db.prepare(`SELECT a.code, a.name, a.scope_mode, a.active,
+        (SELECT COUNT(*) FROM positions p WHERE p.area = a.code) AS cargos,
+        (SELECT COUNT(*) FROM users u JOIN positions p2 ON p2.id = u.position_id
+          WHERE p2.area = a.code AND u.active = 1)                AS personas
+      FROM areas a ORDER BY a.name`).all();
+    const mods = db.prepare("SELECT area_code, module_code FROM area_modules").all();
+    for (const a of areas) {
+      a.modules = mods.filter(m => m.area_code === a.code).map(m => m.module_code);
+    }
+    return res.json({ ok: true, areas });
+  } catch (e) {
+    console.error("[GET /access/areas]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+router.put("/areas/:code/modules", requireLevel(90), (req, res) => {
+  try {
+    const area = db.prepare("SELECT code FROM areas WHERE code = ?").get(req.params.code);
+    if (!area) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+    const { modules } = req.body || {};
+    if (!Array.isArray(modules)) {
+      return res.status(400).json({ ok: false, error: "MODULES_ARRAY_REQUIRED" });
+    }
+    const valid = new Set(listModules({ includeInactive: true }).map(m => m.code));
+    const bad = modules.filter(m => !valid.has(m));
+    if (bad.length) return res.status(400).json({ ok: false, error: "UNKNOWN_MODULES", modules: bad });
+    db.transaction(() => {
+      db.prepare("DELETE FROM area_modules WHERE area_code = ?").run(area.code);
+      const ins = db.prepare(
+        "INSERT OR IGNORE INTO area_modules (area_code, module_code, granted_by) VALUES (?,?,?)");
+      modules.forEach(m => ins.run(area.code, m, req.user?.id ?? null));
+    })();
+    audit(req, "AREA_MODULES_SET", "area", area.code, { count: modules.length });
+    return res.json({ ok: true, modules });
+  } catch (e) {
+    console.error("[PUT /access/areas/:code/modules]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+router.put("/areas/:code/scope", requireLevel(90), (req, res) => {
+  try {
+    const area = db.prepare("SELECT code FROM areas WHERE code = ?").get(req.params.code);
+    if (!area) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+    const modo = String(req.body?.scope_mode || "").toUpperCase();
+    if (!["ADITIVO", "ACOTADO"].includes(modo)) {
+      return res.status(400).json({ ok: false, error: "SCOPE_MODE_INVALIDO",
+        detail: "ADITIVO suma los módulos del área a los del rol. ACOTADO " +
+                "hace que el área vea SOLO los suyos, que es lo que significa " +
+                "«cada área ve lo suyo»." });
+    }
+    db.prepare("UPDATE areas SET scope_mode = ? WHERE code = ?").run(modo, area.code);
+    audit(req, "AREA_SCOPE_SET", "area", area.code, { scope_mode: modo });
+    return res.json({ ok: true, code: area.code, scope_mode: modo });
+  } catch (e) {
+    console.error("[PUT /access/areas/:code/scope]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
 router.put("/positions/:id/modules", requireLevel(90), (req, res) => {
   try {
     const pos = db.prepare("SELECT id, code FROM positions WHERE id = ?").get(req.params.id);

@@ -43,10 +43,48 @@ function resolveUserModules(user) {
   // Un cargo ACOTADO ignora los módulos del rol: ve solo los suyos. Es la
   // contrapartida del modo aditivo, y existe para los cargos que están para
   // limitar —un auxiliar que solo captura, un externo que solo consulta—.
-  const acotado = user.position_id
-    ? db.prepare("SELECT scope_mode FROM positions WHERE id = ?")
-        .get(user.position_id)?.scope_mode === "ACOTADO"
+  const cargo = user.position_id
+    ? db.prepare("SELECT scope_mode, area FROM positions WHERE id = ?")
+        .get(user.position_id)
+    : null;
+
+  // ─── GOS-504 · LOS MÓDULOS DEL ÁREA ──────────────────────────────────────
+  //
+  //   «Cada funcionario ve lo suyo nada más, cada área solo ve lo que se le
+  //    asigna y corresponde a su área.»
+  //
+  // El área NO es una entidad nueva: `positions.area` ya agrupaba los
+  // veintitrés cargos en nueve áreas. Lo que faltaba es que el área pudiera
+  // llevar módulos, y eso es lo que se consulta acá.
+  //
+  // Un área SIN módulos no cambia nada: el conjunto sale vacío, no cuenta
+  // como configuración explícita, y el usuario resuelve igual que antes. Eso
+  // es deliberado: el día que esta tabla se creó, las nueve áreas entraron
+  // sin asignaciones, y ningún acceso de nadie se movió.
+  const areaDelCargo = cargo?.area || null;
+  const fromArea = new Set(
+    areaDelCargo
+      ? db.prepare(`SELECT am.module_code FROM area_modules am
+                      JOIN areas a ON a.code = am.area_code
+                     WHERE am.area_code = ? AND a.active = 1`)
+          .all(areaDelCargo).map(r => r.module_code)
+      : []
+  );
+
+  // Un área ACOTADA hace lo mismo que un cargo acotado: impide que los
+  // módulos del ROL se sumen encima. Es la única forma de que «solo ve lo que
+  // se le asigna» sea cierto --sumando nunca lo sería-- y usa el mismo
+  // vocabulario que los cargos en vez de inventarse un segundo nombre.
+  //
+  // Solo acota si el área TIENE módulos. Un área marcada ACOTADA y vacía
+  // dejaría a su gente sin nada, que es una pantalla en blanco por
+  // configuración: el bloqueo sin salida que este repositorio ya conoce.
+  const areaAcota = fromArea.size > 0 && areaDelCargo
+    ? db.prepare("SELECT scope_mode FROM areas WHERE code = ?")
+        .get(areaDelCargo)?.scope_mode === "ACOTADO"
     : false;
+
+  const acotado = cargo?.scope_mode === "ACOTADO" || areaAcota;
 
   const fromRole = new Set(
     acotado ? [] :
@@ -56,13 +94,18 @@ function resolveUserModules(user) {
 
   // Si no hay ninguna configuración explícita en el sistema para este usuario,
   // se usa el nivel mínimo — idéntico al comportamiento anterior.
-  const hasExplicitConfig = overrides.size > 0 || fromPosition.size > 0 || fromRole.size > 0;
+  // GOS-504 · El área cuenta como configuración explícita. Sin esto, un
+  // usuario cuya única configuración viniera del área seguiría cayendo al
+  // respaldo por nivel y vería TODO: el área habría quedado de adorno.
+  const hasExplicitConfig = overrides.size > 0 || fromPosition.size > 0
+                            || fromArea.size > 0 || fromRole.size > 0;
 
   return all.filter(m => {
     const override = overrides.get(m.code);
     if (override === 0) return false;
     if (override === 1) return true;
     if (fromPosition.has(m.code)) return true;
+    if (fromArea.has(m.code)) return true;
     if (fromRole.has(m.code)) return true;
     if (!hasExplicitConfig) return level >= m.min_level;
     // Con configuración explícita, los módulos de nivel 0 (base) siguen visibles.
