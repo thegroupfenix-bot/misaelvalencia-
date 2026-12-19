@@ -236,6 +236,11 @@ export const api = {
   getAccessModules:    ()            => request("GET",   "/access/modules"),
   getAccessRoles:      ()            => request("GET",   "/access/roles"),
   getPositions:        ()            => request("GET",   "/access/positions"),
+  // GOS-504 · Las áreas y sus módulos. «Cada área solo ve lo que se le asigna
+  // y corresponde a su área.»
+  getAreas:            ()            => request("GET",   "/access/areas"),
+  setAreaModules:      (code, mods)  => request("PUT",   `/access/areas/${code}/modules`, { modules: mods }),
+  setAreaScope:        (code, modo)  => request("PUT",   `/access/areas/${code}/scope`, { scope_mode: modo }),
   createPosition:      (data)        => request("POST",  "/access/positions", data),
   updatePosition:      (id, data)    => request("PATCH", `/access/positions/${id}`, data),
   deletePosition:      (id)          => request("DELETE",`/access/positions/${id}`),
