@@ -161,8 +161,24 @@ test("toda pantalla que carga datos dice cuando la carga falla", () => {
       // `ui/Panel.jsx` es quien DEFINE el hook y la envoltura: ahí `error` se
       // produce, no se consume.
       if (p.endsWith(path.join("ui", "Panel.jsx"))) continue;
+      // GOS-504c · LA CUARTA FORMA, que esta detectora no reconocía.
+      //
+      // `CosteoDeImportacion` desestructura `error` del hook y ramifica con
+      // `if (error) return <…>`. Dice lo que tiene que decir, y la detectora
+      // la acusaba igual: un FALSO POSITIVO. Reconocía tres formas --el
+      // componente `Fallo`, `error=` o `error:` como propiedad, y `algo.error`
+      // -- y no la de desestructurar y ramificar, que es la más directa.
+      //
+      // Se exigen las DOS cosas, no una: que `error` salga del hook Y que
+      // algo lo use para decidir qué se dibuja. Desestructurarlo y no mirarlo
+      // es exactamente el defecto que esta prueba persigue, y dejarlo pasar
+      // habría cambiado un falso positivo por un falso negativo.
+      const sacaError = /\{[^}]*\berror\b[^}]*\}\s*=\s*useDatos\s*\(/.test(src);
+      const ramifica  = /\bif\s*\(\s*error\s*\)/.test(src)
+                        || /\berror\s*\?/.test(src)
+                        || /\berror\s*&&/.test(src);
       const lee = /<Fallo\b/.test(src) || /\berror\s*[=:]/.test(src) ||
-                  /\.error\b/.test(src);
+                  /\.error\b/.test(src) || (sacaError && ramifica);
       if (!lee) culpables.push(path.relative(COMPONENTES, p));
     }
   };
@@ -185,4 +201,34 @@ test("la pantalla de actas dice el fallo donde antes decía «sin actas»", () =
     "el fallo se comprueba antes de mostrar «Sin actas todavía»");
 });
 
+});
+
+// GOS-504c · LA CONTRAPRUEBA DE LA AMPLIACIÓN
+//
+// Ampliar una detectora es como se aflojan. Esto demuestra que las dos
+// condiciones nuevas, juntas, siguen distinguiendo: una pantalla que
+// desestructura `error` y NO lo mira sigue siendo culpable.
+test("ampliar la detectora no la aflojó: desestructurar sin mirar sigue siendo defecto", () => {
+  const sacaError = (src) => /\{[^}]*\berror\b[^}]*\}\s*=\s*useDatos\s*\(/.test(src);
+  const ramifica  = (src) => /\bif\s*\(\s*error\s*\)/.test(src)
+                             || /\berror\s*\?/.test(src)
+                             || /\berror\s*&&/.test(src);
+  const lee = (src) => /<Fallo\b/.test(src) || /\berror\s*[=:]/.test(src)
+                       || /\.error\b/.test(src) || (sacaError(src) && ramifica(src));
+
+  // El defecto que la prueba persigue: saca el error y lo ignora. Un 500 se
+  // vería como «no hay nada».
+  const ignora = 'const { datos, cargando, error } = useDatos("/x");\n' +
+                 'return <ul>{(datos||[]).map(d => <li key={d.id}>{d.n}</li>)}</ul>;';
+  assert.equal(lee(ignora), false, "desestructurar y no mirarlo sigue siendo culpable");
+
+  // Ni siquiera saca el error: el caso original.
+  const nada = 'const { datos } = useDatos("/x");\nreturn <ul/>;';
+  assert.equal(lee(nada), false);
+
+  // Y la forma legítima que antes se acusaba por error.
+  const bien = 'const { datos, cargando, error } = useDatos("/x");\n' +
+               'if (error) return <p>No se pudo consultar: {error}</p>;\n' +
+               'return <ul/>;';
+  assert.equal(lee(bien), true, "desestructurar Y ramificar sí dice cuando falla");
 });

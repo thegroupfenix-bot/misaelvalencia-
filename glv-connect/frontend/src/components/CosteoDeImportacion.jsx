@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { useDatos } from "./ui/Panel.jsx";
+import { apiFetch } from "../api.js";
 import { useAccion, inputEstilo } from "./ui/Acciones.jsx";
 import { plata } from "../lib/plata.js";
 
@@ -92,7 +93,11 @@ export default function CosteoDeImportacion({ ordenId, puedeEditar = true }) {
       const n = Number(String(v[k] ?? "").replace(",", "."));
       if (Number.isFinite(n)) cuerpo[k] = n;
     }
-    correr(`/procurement/orders/${ordenId}/costeo`, { method: "PUT", body: cuerpo });
+    // `correr` recibe una FUNCIÓN, no una ruta. La primera versión le pasaba
+    // la cadena y una detectora lo atrapó: una ruta donde va una función no
+    // falla al compilar, falla al pulsar el botón, y ahí ya es tarde.
+    correr(() => apiFetch(`/procurement/orders/${ordenId}/costeo`,
+      { method: "PUT", body: JSON.stringify(cuerpo) }));
   }
 
   return (

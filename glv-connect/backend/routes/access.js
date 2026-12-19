@@ -321,13 +321,32 @@ router.delete("/positions/:id", requireLevel(90), (req, res) => {
 // decir «asignar módulos» obligaria a mantener tres caminos que hacen lo
 // mismo. El área no es una entidad nueva --`positions.area` ya agrupaba los
 // cargos-- sino un catálogo con nombre legible y sus módulos.
-router.get("/areas", requireLevel(75), (_req, res) => {
+router.get("/areas", requireLevel(75), (req, res) => {
   try {
+    // ─── EL CONTEO DE PERSONAS VA ACOTADO A LA EMPRESA ─────────────────────
+    //
+    // La primera versión contaba `users` SIN filtro, y la detectora de fugas
+    // la atrapó antes de llegar a `main`. No era un detalle: las áreas son
+    // del grupo --las tres empresas comparten el catálogo de cargos-- pero
+    // CUÁNTA GENTE tiene cada área no lo es. Un administrador de una empresa
+    // habría visto la plantilla de las otras dos sumada en el número, sin
+    // que nada se lo dijera.
+    //
+    // Los CARGOS sí se cuentan sin filtro, y a propósito: `positions` es un
+    // catálogo del grupo y no tiene columna de empresa. Contarlos completos
+    // es lo correcto, no un descuido.
+    const alcance = tenant.scope(req.user);
+    if (!alcance.ok) {
+      return res.status(403).json({ ok: false, error: alcance.error, detail: alcance.detail });
+    }
+    const cruza = alcance.crossOrg ? 1 : 0;
+
     const areas = db.prepare(`SELECT a.code, a.name, a.scope_mode, a.active,
         (SELECT COUNT(*) FROM positions p WHERE p.area = a.code) AS cargos,
         (SELECT COUNT(*) FROM users u JOIN positions p2 ON p2.id = u.position_id
-          WHERE p2.area = a.code AND u.active = 1)                AS personas
-      FROM areas a ORDER BY a.name`).all();
+          WHERE p2.area = a.code AND u.active = 1
+            AND (? = 1 OR u.organization_id IS ?))                AS personas
+      FROM areas a ORDER BY a.name`).all(cruza, alcance.organizationId);
     const mods = db.prepare("SELECT area_code, module_code FROM area_modules").all();
     for (const a of areas) {
       a.modules = mods.filter(m => m.area_code === a.code).map(m => m.module_code);
