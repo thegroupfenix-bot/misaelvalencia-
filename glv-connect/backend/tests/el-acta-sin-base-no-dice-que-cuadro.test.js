@@ -1,4 +1,11 @@
 "use strict";
+// La base, PROPIA y en memoria, antes de todo require. `diferencia()` es una
+// función pura y no escribe nada, pero `require("../services/receptions")`
+// arrastra `db/database`, y eso ABRE la base de desarrollo: compartida,
+// persistente y la misma que lee el resto de la suite. Lo atrapó el detector
+// `pruebas-con-base-propia`, que es exactamente para esto.
+process.env.DB_PATH = ":memory:";
+
 // GOS-511 · Un acta que nadie revisó no puede leerse como un acta que cuadró.
 //
 // EL DEFECTO
