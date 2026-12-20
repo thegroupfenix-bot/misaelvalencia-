@@ -2241,5 +2241,14 @@ Con eso la estructura se construye sola y sin inventar nada.
 ## Lo que NO está bloqueado por esto
 
 El registro de a bordo ya existe (`journey_welfare_log`: mortalidad, agua,
-alimento, animales caídos, temperatura, humedad). Lo que falta ahí es la
-**densidad por cabeza**, que es norma y es la **P71**, no esta pregunta.
+alimento, animales caídos, temperatura, humedad). Y la densidad **también
+existe**: `reg_density_rules`, 10 filas con citación y bandera `verified`,
+resueltas por `densityRule({speciesFamily, weightKg, scope, mode})`.
+
+Lo que falta ahí es que **las diez filas son de transporte TERRESTRE y ninguna
+es marítima**, y que las diez están «sin verificar». Eso es norma y es la
+**P71**, no esta pregunta.
+
+(Corrección: una versión anterior de esta nota decía que la densidad «no existe
+en ninguna parte». Era falso. La busqué como columna de las tablas de bienestar
+y de límites, y nunca como tabla propia.)
