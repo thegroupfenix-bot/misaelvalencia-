@@ -30,6 +30,7 @@
 //   5. y cero NO es lo mismo que nulo: un despacho declarado en cero sí tiene
 //      base, y su acta sí se compara.
 
+process.env.DB_PATH = ":memory:";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { diferencia } = require("../services/receptions");

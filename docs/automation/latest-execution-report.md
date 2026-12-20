@@ -1,40 +1,54 @@
-# Ejecución: GOS-510 · Bodegas responsivas (320 px y 390 px) — verificación completa
+# Ejecución: GOS-511 · Un acta que nadie revisó no puede leerse como un acta que cuadró — auditoría del PR 225
 
-SHA verificado: `4acb6f9` (código de producto) + este commit, que solo cambia `tests/bodegas-con-su-moneda-browser.test.mjs` y este informe (un commit no puede citar su propio SHA).
-Entorno: **Node 22.24.0** (`/opt/hostedtoolcache/node/22.24.0`), Chromium del sistema (`/usr/bin/chromium`), `playwright-core` instalado fuera del repo (`/tmp/pw`, vía `PLAYWRIGHT_CORE`).
+SHA auditado: `65ce4d1` (encabezado previo). Este commit sucesor cambia únicamente `glv-connect/backend/tests/el-acta-sin-base-no-dice-que-cuadro.test.js`, `tests/acta-de-recibo-sustento-browser.test.mjs` y este informe (un commit no puede citar su propio SHA).
+Entorno: **Node 22.24.0** (`/opt/hostedtoolcache/node/22.24.0`), Chromium del sistema (`/usr/bin/chromium`), `playwright-core` instalado fuera del repo (`/tmp/pw`, vía `PLAYWRIGHT_CORE`), `DIST=/tmp/glv-dist`.
 
-## Causa real del fallo de `el-volumen-de-datos-esta-montado`
+## Corrección de la evidencia anterior
 
-`better-sqlite3@9.6.0` (fijado `^9.4.3`) **no compila con Node 24** (`node-gyp` falla en `better_sqlite3.cc` por la API de V8 de Node 24). El entorno anterior usaba Node 24. CI del repositorio usa Node 20/22 (`.github/workflows`). Con Node 22, `npm ci` en `glv-connect/backend` instala y compila el módulo sin cambios en el repositorio. No se tocó ni se excluyó ninguna prueba.
+El informe previo (GOS-510) afirmaba que el commit solo cambiaba la prueba de bodegas y el informe. **Es obsoleto:** el PR 225 es GOS-511 y cambia además `glv-connect/backend/services/receptions.js`, `glv-connect/frontend/src/components/ActaDeRecibo.jsx`, `glv-connect/frontend/src/components/ui/Kit.jsx` (`Chip`, `Field`, `Empty`, `Fallo` reenvían atributos), `tests/acta-de-recibo-sustento-browser.test.mjs`, `tests/bodegas-con-su-moneda-browser.test.mjs` y la prueba de backend nueva.
 
-## Por qué la contraprueba fallaba en escritorio, y qué se corrigió
+## Hallazgo de esta auditoría (corregido)
 
-Medido con anchos reales de cada control (código viejo `02af563` vs. corregido):
+La suite completa del backend dio **1 fallo**: `pruebas-con-base-propia.test.js` → «ninguna prueba que cargue la base escribe en la de desarrollo». Causa: `el-acta-sin-base-no-dice-que-cuadro.test.js` cargaba `services/receptions` (y con él la base) sin fijar `DB_PATH`. Corrección: `process.env.DB_PATH = ":memory:";` antes de todo `require`. Tras la corrección, ambos archivos pasan 12/12.
 
-| Control | 1440 viejo | 1440 nuevo | 320 viejo | 320 nuevo |
-|---|---|---|---|---|
-| `declarar-moneda` (select) | 226 | 539 | **105** | 198 |
-| resto de campos | ≥ 367 | 356–550 | 198–220 | 198–220 |
+## Ampliación de la prueba de ActaDeRecibo (320 px y 390 px)
 
-- El shell de la aplicación ya apila las rejillas en teléfono, así que el código viejo **no desborda horizontalmente** a 320/390; lo que sí hacía era dejar el selector de «Declarar» (fila `flex`) en ~105 px a 320 px.
-- No se pudo reproducir el fallo en escritorio con una compilación limpia del código viejo (`VITE_API_URL=` vacío): el fallo anterior en 1440 no se reprodujo, y la causa más probable es una compilación con `VITE_API_URL` apuntando a Railway (las rutas simuladas abortan otros orígenes, y la pantalla de acceso no pasa). No se confirmó con la compilación original, que ya no existe.
-- Ajuste: `medir()` ahora exige que todo `input`/`select` mida ≥ 140 px (un `COP — Peso colombiano` se corta por debajo). Es la regresión responsiva real, sin depender de factores ajenos al diseño.
+`abrir()` acepta ahora `ancho`/`alto`. Por cada ancho (320 y 390) hay dos pruebas nuevas:
+
+1. **Aviso, campos y botón visibles y accionables**: `[data-sin-base-de-comparacion]`, `[data-kg-recibido]` y `[data-enviar-acta]` son visibles, miden > 0, caben en el ancho y `elementFromPoint` en su centro devuelve el propio elemento (nada los tapa); el botón queda habilitado (con lugar y peso) y el clic **envía** el acta (1 petición). `documentElement`, `body` y `main` no tienen desplazamiento horizontal (`scrollWidth − clientWidth ≤ 1`).
+2. **Sin capas**: 0 `dialog[open]`/`[role=dialog]`/`[role=alertdialog]`/`[aria-modal=true]`; ningún elemento `fixed`/`sticky` visible cubre ≥ 95 % del viewport; ni `html` ni `body` bloquean el scroll (`overflow:hidden`/`position:fixed`) ni llevan clase `modal-open`/`no-scroll`/`scroll-lock`.
 
 ## Comandos y resultados (todos con Node 22.24.0)
 
 | Comando | Resultado |
 |---|---|
-| `cd glv-connect/backend && npm ci` | instala; `better_sqlite3.node` compilado |
+| `cd glv-connect/backend && npm ci` | instala sin error |
 | `cd glv-connect/frontend && npm ci && VITE_API_URL= npx vite build --outDir /tmp/glv-dist` | compila sin errores |
-| `npm run test:pwa` | **18/18** pasan, 0 fallos, 0 omitidas (incluye `el-volumen-de-datos-esta-montado`) |
-| `DIST=/tmp/glv-dist node --test tests/bodegas-con-su-moneda-browser.test.mjs` (corregido) | **11/11**: pasa en 1440, 390 y 320 |
-| Mismo test con `Bodegas.jsx` de `02af563` compilado aparte | 10 pasan, **falla solo «móvil 320»**: `data-declarar-moneda: 105px`; 1440 y 390 pasan. Fuente restaurado, no está en el diff |
-| `DIST=/tmp/glv-dist npm run test:pwa-browser` | exit 0, 424 líneas PASS, 0 FAIL; incluye botón de instalación en escritorio y menú móvil, `beforeinstallprompt`, guía no bloqueante, Safari iPhone/iPad, controles ocultos al instalar, ausencia de capas de pantalla completa (incluido `registro-clientes.html`) y las pruebas de páginas modificadas |
+| `cd glv-connect/backend && npm test` (antes de la corrección) | **4877 pruebas: 4876 pasan, 1 falla** (la descrita arriba), 0 omitidas, 0 canceladas |
+| `node --test tests/el-acta-sin-base-no-dice-que-cuadro.test.js` (backend) | **5/5**, 0 fallos, 0 omitidas |
+| `node --test tests/el-acta-sin-base-no-dice-que-cuadro.test.js tests/pruebas-con-base-propia.test.js` (tras corregir) | **12/12** |
+| `DIST=/tmp/glv-dist node --test tests/acta-de-recibo-sustento-browser.test.mjs` | **10/10** (6 previas + 4 nuevas a 320/390), 0 fallos, 0 omitidas |
+| `npm run test:pwa` | **18/18**, 0 fallos, 0 omitidas |
+| `DIST=/tmp/glv-dist npm run test:pwa-browser` | exit 0; **424 líneas PASS, 0 FAIL**; último archivo (`todo-el-texto-se-lee-browser`) 6/6 |
 
-## CI del commit `4acb6f9`
+La suite completa del backend **se re-ejecuta tras la corrección** en CI (`GLV-Connect PR Validation`); localmente solo se re-ejecutaron los dos archivos afectados (12/12), no las 4877 pruebas completas.
 
-Los cuatro workflows (GLV forms validation, GOS release verification, Website validation, GLV-Connect PR Validation) quedaron `action_required` sin jobs; la consulta posterior los muestra como `failure` con **cero jobs** (no se ejecutó ningún job, no hay log que analizar). Eso **no es** evidencia de pruebas: se sustituye por las ejecuciones locales reproducibles de la tabla anterior. Aprobar/relanzar los workflows requiere a un propietario del repositorio; no se pudo hacer desde aquí.
+## Requisitos PWA confirmados en `test:pwa-browser` (encabezado final)
+
+- Botón de instalación visible en escritorio (sin `beforeinstallprompt`, el clic muestra guía no modal y cerrable).
+- Botón dentro del menú móvil a 320 y 390 px (hamburguesa visible, panel acotado sin overlay).
+- `beforeinstallprompt`: el prompt nativo solo se usa con clic explícito; cancelar muestra guía; aceptar oculta botones.
+- Guía breve y no bloqueante cuando no existe prompt nativo; no tapa WhatsApp (`elementFromPoint`).
+- Instrucciones Safari para iPhone/iPad y iPadOS en modo escritorio (Macintosh + táctil); un Mac real recibe la guía genérica.
+- Controles ocultos en modo `standalone` y tras `appinstalled`.
+- `registro-clientes.html`: controles presentes y sin capas a pantalla completa.
+
+## CI
+
+Consulta intermedia sobre `65ce4d1`: Website validation, GLV forms validation y GLV-Connect PR Validation `success`; **GOS release verification `in_progress`** al momento de la consulta. El resultado final de los runs del commit sucesor se registra en el comentario del PR, porque este archivo no puede citar el resultado de su propio commit.
 
 ## Omisiones
 
-- Suite del backend no ejecutada. Sin verificar en Safari real (las pruebas de Safari son simuladas por user-agent). Sin merge ni despliegue.
+- Sin verificar en Safari real (las pruebas de Safari son simuladas por user-agent).
+- Suite completa del backend no re-ejecutada íntegra tras la corrección (ver arriba).
+- Sin merge ni despliegue.
