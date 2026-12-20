@@ -9,7 +9,7 @@ El informe previo (GOS-510) afirmaba que el commit solo cambiaba la prueba de bo
 
 ## Hallazgo de esta auditoría (corregido)
 
-La suite completa del backend dio **1 fallo**: `pruebas-con-base-propia.test.js` → «ninguna prueba que cargue la base escribe en la de desarrollo». Causa: `el-acta-sin-base-no-dice-que-cuadro.test.js` cargaba `services/receptions` (y con él la base) sin fijar `DB_PATH`. Corrección: `process.env.DB_PATH = ":memory:";` antes de todo `require`. Tras la corrección, ambos archivos pasan 12/12.
+La suite completa del backend dio **1 fallo**: `pruebas-con-base-propia.test.js` → «ninguna prueba que cargue la base escribe en la de desarrollo». Causa: `el-acta-sin-base-no-dice-que-cuadro.test.js` cargaba `services/receptions` (y con él la base) sin fijar `DB_PATH`. Corrección: `process.env.DB_PATH = ":memory:";` antes de todo `require` (el commit remoto `0b048d3` aplicó la misma corrección en paralelo; se integró sin duplicarla). Tras la corrección, ambos archivos pasan 12/12.
 
 ## Ampliación de la prueba de ActaDeRecibo (320 px y 390 px)
 
