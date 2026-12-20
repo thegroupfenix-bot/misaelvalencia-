@@ -2146,3 +2146,52 @@ revisable**: él la corrige en la pantalla sin tocar código.
 El criterio es el suyo, literal: **por especialidad**. Cada área recibe los
 módulos de su oficio y ninguno más, y lo que cruza entre áreas son soportes y
 avisos —no módulos—, que es lo que él mismo definió al contestar la P63.
+
+---
+
+# P76 · ¿Un despacho puede salir sin cantidad planeada?
+
+**Abierta el 20 de diciembre de 2026 (GOS-511). Preguntada, sin respuesta aún.**
+
+## De dónde sale
+
+Nada obliga a declarar la cantidad de un despacho: ni el servidor ni el
+formulario. Y sin remisión, esa cantidad **es** la base contra la que se compara
+lo recibido en el acta.
+
+Sin ella no hay comparación posible, y por lo tanto **no hay tolerancia de merma
+que invocar**: el 5 % del Decreto 1165 que el dueño citó al contestar la P70 se
+mide contra el documento de transporte. Sin cantidad de referencia no hay nada
+contra qué medirlo.
+
+## Lo que YA se corrigió sin esperar la respuesta
+
+Porque no era una regla de negocio, sino que el sistema dijera la verdad:
+
+- el servicio reporta `sin_base_de_comparacion: true` en vez de dejar que
+  `hay_diferencia: false` se confunda con «el peso cuadró»;
+- el aviso dice que **no se comparó contra nada**, en vez de afirmar que se
+  comparó contra un plan que no existe;
+- la pantalla muestra **«sin comparar»** con su explicación, y ya no imprime
+  «null kg» ni inventa un sobrante de 30.000 toneladas.
+
+Así que **nada está bloqueado esperando esta respuesta**. El acta ya no engaña.
+
+## Lo que falta decidir, y es suyo
+
+Si además hay que **impedir que ese despacho exista**.
+
+- **Bloquear**: obliga a pesar o estimar antes de despachar. Más fricción en el
+  patio, control real: ningún acta puede nacer sin base.
+- **Permitir y marcar**: la operación sigue, pero el acta nace advertida y no
+  sirve de soporte para un reclamo ni para invocar la tolerancia.
+
+**Hoy hace la segunda**, que es el valor por omisión y el que no inventa una
+regla que él no dio.
+
+## Por qué importa para la urea
+
+Una importación de 30.000 toneladas se descarga en muchos viajes. Si los
+despachos del patio al cliente salen sin cantidad declarada, la merma terrestre
+—que el dueño situó entre 0,2 % y 0,5 % al contestar la P70— no se puede medir
+en ninguno de ellos.

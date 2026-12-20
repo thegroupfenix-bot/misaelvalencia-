@@ -1,13 +1,126 @@
-# Informe · la noche del 19 de diciembre de 2026 · hacia la urea
+# Informe · hacia la urea · al 20 de diciembre de 2026
 
 **Este es el documento al día.** El de ayer
 (`INFORME_2026-12-18_CORRIDA_AUTONOMA.md`) sigue valiendo para entender cómo se
 llegó hasta acá, pero donde los dos digan cosas distintas, manda éste.
 
-Todo lo de hoy salió de una frase suya:
+Todo lo de estos dos días salió de una frase suya:
 
 > «Todo va por acá, por GOS. Todo es todo. Inauguraremos este sistema con esa
 > importación de urea, así que debemos tener funcional el sistema.»
+
+---
+
+## 0 · LA RESPUESTA A SU PREGUNTA DE FONDO: ¿sirve GOS para la urea?
+
+**Sí, y está probado.** Lo medí de punta a punta sobre los servicios reales en
+vez de deducirlo.
+
+Abrí una importación de 30.000 toneladas y recorrí las **ocho etapas**: KYC →
+cotización → contrato → compra → logística → entrega → costos → cierre. Son
+**22 evidencias obligatorias**, con lo propio de una importación —conocimiento
+de embarque, declaración de importación, levante aduanero, tiquetes de báscula,
+costeo de desembarque, liquidación del operador portuario—. Cerró.
+
+En el camino el sistema hizo tres cosas bien sin que yo se las pidiera:
+
+- emitió el código `GLV-IMP-2026-00001`, con la serie propia de su empresa;
+- **detectó el duplicado** cuando abrí una segunda operación igual el mismo día;
+- **se negó a dejarme cerrarla**: «quien abre la operación no la cierra: el
+  margen necesita revisión independiente». Tuve que cerrarla con otra persona.
+
+Y ya estaba cubierto por el banco de pruebas: `func-operacion-completa.test.js`
+hace exactamente esta operación —`operationKind: "IMPORTACION"`,
+`businessLine: "FERTILIZANTES"`—, con factura electrónica y liquidación
+portuaria. **33 pruebas, 0 fallas.**
+
+### Lo que falta no es código: es dato suyo
+
+Medido en la base: **0 proveedores, 0 bodegas, ningún usuario con cargo
+asignado.** Los 13 usuarios activos **nunca han entrado** y cinco son artefactos
+de mis propias pruebas.
+
+Cada pieza de la cadena de la urea tiene pantalla donde cargarla: proveedor,
+artículo de inventario, bodega, solicitud, orden de compra, costeo de
+importación, acta de recibo y kardex. Lo que falta es que usted las llene.
+
+### Cuatro cosas que dije hoy y luego desmentí yo mismo
+
+Las dejo escritas porque usted decide con lo que yo le reporto:
+
+1. «GOS no puede registrar una importación» — **falso**: el esqueleto admite
+   `IMPORTACION` como primer tipo y tiene pantalla. La tabla `operations` es la
+   huérfana, no el sistema.
+2. «Un agente puede cerrar operaciones» — **falso**: la ruta exige el permiso
+   APROBAR, que solo tiene SUPER_ADMIN. Mi sondeo llamó al servicio directo y se
+   saltó esa puerta.
+3. «Nada prueba el flujo» — **falso**: ya estaba probado, como arriba.
+4. «Las bodegas no tienen pantalla» — **falso**, y este es el peor: lo concluí
+   buscando `"/warehouses` cuando el código dice `"/procurement/warehouses"`.
+   Construí 280 líneas sobre esa conclusión antes de verificarla leyendo.
+
+El patrón es uno solo: **medí mal y reporté rápido.** Lo que quedó construido
+sirve, pero la medición que lo justificó estaba equivocada en los cuatro casos.
+
+---
+
+## 0b · Lo cerrado el 20 de diciembre
+
+### La bodega se crea con su moneda (GOS-510, `6f8c3fc`)
+
+Crear una bodega ya se podía. Lo que el formulario **no pedía era la moneda**, y
+la moneda de la bodega es la que valora su inventario y la que heredan sus
+movimientos. Toda bodega creada desde la aplicación nacía con moneda nula:
+**recibe 30.000 toneladas y las valora en nada.**
+
+Y había dos rutas construidas, probadas y sin pantalla: declarar la moneda
+después, y las ubicaciones dentro de la bodega —patios, silos, bahías—.
+
+El panel **reemplaza** al formulario viejo; no se suma al lado. Dos formularios
+sería ofrecer la forma correcta y la incorrecta a la vez.
+
+### El acta ya no puede decir que cuadró sin haber revisado (GOS-511, `bf051c7`)
+
+Este es el hallazgo serio del día, y está en la ruta de la urea.
+
+Sin cantidad declarada en el despacho y sin remisión **no hay base de
+comparación**. El acta reportaba `hay_diferencia: false` —idéntico a un acta
+donde el peso cuadró al gramo—. **La ausencia de control se leía como control
+aprobado.** Y el aviso afirmaba que «se comparó contra lo PLANEADO» cuando no
+había plan.
+
+La pantalla tenía la versión visible del mismo defecto: hacía
+`Number(d.planned_kg)`, y **`Number(null)` no es NaN: es cero**. Así que restaba
+contra cero y mostraba **«sobran 30000000 kg»** en un despacho de 30.000
+toneladas sin cantidad declarada —en el número que decide el reclamo, justo
+encima del botón de enviar el acta—.
+
+Ahora el acta dice **«sin comparar»** y explica que la tolerancia de merma no se
+puede invocar sin base. **No bloquea**: si ese despacho puede existir es decisión
+suya, y es la **P76**.
+
+### Una pregunta suya que cerré midiendo en vez de preguntando
+
+El redondeo. La cola tenía abierto si va por línea o al final. **No había nada
+que decidir**: la factura electrónica ya redondea por línea (`einvoicing.js:453`
+usa `M.lineTotal`, y el subtotal suma líneas ya redondeadas) y los informes
+redondean al final. Cada uno hace lo que debía. La pregunta quedó escrita antes
+de que el comportamiento se diferenciara y nadie la cerró después.
+
+### Lo que encontré y NO abrí
+
+- **Una vista suma dinero en SQL** (`v_trade_by_country_product`), invisible
+  para el detector porque el `SUM` vive dentro de un `CREATE VIEW`. Nadie la
+  lee, así que está latente. Retirarla cambia el esquema, y eso se lo pregunté.
+- **Tres rutas de alta propia** (`registration/request-code`, `resend-code`,
+  `verify-code`) sin pantalla. No está en la ruta de la urea.
+- De las **395 rutas de escritura**, esas tres son las únicas sin pantalla.
+
+### Otra sesión trabajó en la misma rama
+
+Entraron dos commits que no son míos —bodegas responsivas a 320/390 px y una
+contraprueba que mide el ancho útil de los campos—. Los mezclé sin forzar nada y
+sin conflicto. Lo anoto porque hay otra mano en esa rama.
 
 ---
 
