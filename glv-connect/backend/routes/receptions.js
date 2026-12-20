@@ -20,6 +20,12 @@ const { authenticate } = require("../middleware/auth");
 const { requirePerm } = require("../services/permissionAccess");
 const { guard, audit, bad } = require("./_helpers");
 const rec = require("../services/receptions");
+// GOS-514 · La tolerancia que le toca a cada lugar sale de ACÁ, del mismo
+// servicio que la aplica al comparar. La ruta de compras que la publica
+// (`/procurement/tolerancias-merma`) está tras permiso de COMPRAS, y quien
+// levanta un acta tiene permisos de TORRE DE CONTROL: pedirla desde el acta le
+// daría 403 a un operario de patio. Dos presentaciones, una sola fuente.
+const tol = require("../services/toleranciaMerma");
 const db = require("../db/database");
 const ts = require("../services/tenantScope");
 const { montarAdjuntos } = require("./_adjuntos");
@@ -58,11 +64,33 @@ const corregir  = requirePerm(M, "APROBAR");
 // `tests/rutas-tapadas.test.js`.
 
 router.get("/lugares", guard((req, res) => {
+  // ─── GOS-514 · Y LA TOLERANCIA QUE LE TOCA A CADA LUGAR ────────────────────
+  //
+  // El lugar decide DOS cosas, y antes esta ruta solo decía una. Decía quién
+  // responde por un faltante; callaba contra qué porcentaje se mide ese
+  // faltante, que es lo que distingue «llegó corto» de «llegó dentro de lo que
+  // la norma admite».
+  //
+  // No es un dato cosmético: en el puerto la DIAN admite hasta el 5 % del
+  // Decreto 1165 PERO exige báscula autorizada o calados más justificación
+  // técnica, y en el trayecto terrestre no hay porcentaje de ley —se pacta—.
+  // Quien levanta el acta tiene que ver las dos cosas al elegir el lugar, no
+  // enterarse después de que su acta no sirve de soporte.
+  //
+  // Sale del mismo servicio que la APLICA al comparar, no de una segunda tabla:
+  // una copia de la tolerancia en la ruta es cómo la pantalla acaba mostrando
+  // un número distinto del que el sistema usa.
+  const tolerancias = {};
+  for (const lugar of rec.LUGARES) {
+    const etapa = tol.etapaDeLugar(lugar);
+    tolerancias[lugar] = etapa ? { etapa, ...tol.de(etapa) } : null;
+  }
   res.json({ ok: true, lugares: rec.LUGARES,
     // De qué sirve cada lugar, dicho: es lo que decide quién responde por un
     // faltante, y quien llena el formulario tiene que saberlo al elegir.
     responsable: { TRANSPORTE: "TRANSPORTADORA", BODEGA_CLIENTE: "CLIENTE",
-                   PUERTO: null, BODEGA_PROPIA: null } });
+                   PUERTO: null, BODEGA_PROPIA: null },
+    tolerancias });
 }));
 
 // Los despachos entregados SIN acta. Es la pregunta de quien tiene que ponerse
