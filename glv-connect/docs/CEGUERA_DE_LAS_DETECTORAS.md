@@ -984,3 +984,84 @@ Un aviso que afirma una comparación que no ocurrió engaña peor que el silenci
 La regla que queda: **una guarda que no corrió tiene que decirlo**. Reportar su
 resultado por omisión como si hubiera corrido es la forma más barata de que un
 control deje de existir sin que nadie se entere.
+
+## 32 · La coincidencia de texto tomada por hallazgo, cinco veces en un día
+
+Arreglé un defecto real —recargar una lista borraba lo que el usuario estaba
+escribiendo— y acto seguido escribí, en el mensaje del commit y en el informe al
+dueño, que **«el mismo patrón aparece en siete pantallas más»**.
+
+Era falso. Lo medí después y las siete estaban bien.
+
+### Qué pasó exactamente
+
+Busqué `\.cargando \?` y conté ocho coincidencias. Pero ese texto aparece igual
+en la forma CORRECTA y en la INCORRECTA:
+
+    // mía, el defecto: sustituye los datos por un texto
+    {lista.cargando ? <Cargando/> : <lista/>}
+
+    // las otras siete, correcta: el indicador solo suprime el estado vacío
+    {lista.length === 0 && !lista.cargando ? <Empty/> : <lista/>}
+
+La segunda nunca desmonta nada: con datos presentes, renderiza la lista. Y las
+otras cuatro menciones de `cargando` son ADITIVAS —ponen «Cargando…» al lado del
+contenido, no en su lugar—.
+
+De las **120 menciones de `cargando`** en los componentes, **la mía era la
+única** que se apartaba del patrón de la casa. El código ya lo hacía bien en
+todas partes; el forastero era yo.
+
+### Las otras cuatro veces del mismo error, el mismo día
+
+1. «GOS no puede registrar una importación» — la ruta no destructura `type`,
+   cierto, pero el sistema vivo es el esqueleto de operaciones, que admite
+   IMPORTACION como primer tipo y tiene pantalla.
+2. «Un agente puede cerrar operaciones» — el servicio solo comprueba que no sea
+   quien la abrió, cierto, pero la RUTA exige el permiso APROBAR. Mi sondeo
+   llamó al servicio directo y se saltó la puerta que sí existe.
+3. «Nada prueba el flujo de la urea» — ya estaba probado de punta a punta.
+4. «Las bodegas no tienen pantalla» — busqué `"/warehouses` y el código dice
+   `"/procurement/warehouses"`. Construí 280 líneas sobre esa conclusión.
+
+### La regla que queda
+
+**Un grep encuentra texto, no defectos.** Antes de afirmar que algo está mal en
+N sitios hay que abrir los N sitios, porque la misma subcadena vive en la forma
+correcta y en la rota. Y antes de afirmar que una capacidad no existe, hay que
+buscarla con el nombre que el código le da, no con el que uno supone.
+
+Lo único que salvó las cinco veces fue el orden: **medir antes de tocar.** En
+el caso de las siete pantallas, actuar sobre mi propia conclusión habría
+«corregido» siete archivos sanos, y ese sí habría sido el daño.
+
+## 33 · Una nota de la cola puede quedarse atrás, y entonces miente
+
+La tarea 7 —transporte marítimo de animales vivos— decía que «no existe ninguna
+columna de mortalidad, densidad de carga, agua ni alimento».
+
+Medido contra la base: **`journey_welfare_log` ya existe** con `mortality`,
+`water_given`, `feed_given`, `animals_down`, `temperature_c` y `humidity_pct`, y
+`animal_events` la referencia con llave foránea. Y **`reg_journey_limits` tiene
+seis filas sembradas** con su citación del Reglamento (CE) 1/2005.
+
+La nota describía un hueco que en buena parte ya se había llenado, y quien la
+leyera iba a construir de nuevo lo que ya estaba.
+
+Lo que el remedido sí confirma, y es más fino que lo que la nota decía:
+
+  · las seis filas son límites de transporte TERRESTRE —horas de tramo,
+    descanso, intervalo de agua—, no marítimos, y las seis están marcadas
+    «sin verificar»;
+  · `animal_lots` no enlaza a ningún viaje: tiene `operation_id` pero ni
+    `voyage_id` ni `vessel_id`, así que con varios viajes por operación no se
+    sabe qué lote fue en qué buque;
+  · la DENSIDAD por cabeza no existe en ninguna parte, ni en el registro ni en
+    los límites. Ese sí era el hueco, y la nota lo señalaba bien;
+  · `journey_welfare_log` tampoco enlaza a un viaje, y su vocabulario
+    (`stop_kind`, `location`) es de paradas en carretera.
+
+**Un estado escrito envejece.** Toda nota de estado de esta cola se vuelve a
+medir contra la base antes de usarse como base de un plan, igual que yo tuve que
+corregir nueve estados míos el 19 de diciembre, todos en la misma dirección:
+reportando como pendiente algo que ya estaba hecho.
