@@ -298,10 +298,17 @@ async function medir(page) {
       '[data-declarar-moneda],[data-ubicacion-codigo],[data-ubicacion-nombre],' +
       '[data-agregar-ubicacion]';
     const visibles = [];
+    const angostos = [];
     for (const el of document.querySelectorAll(sel)) {
       const r = el.getBoundingClientRect();
       const ancla = [...el.attributes].find((a) => a.name.startsWith('data-')).name;
       visibles.push(ancla);
+      // Un campo de texto o selector debe ser utilizable: bajo 140 px una opción
+      // como «COP — Peso colombiano» se corta. La versión anterior dejaba el
+      // «Declarar» en una fila flex que a 320 px lo achicaba a ~105 px.
+      if (/^(INPUT|SELECT)$/.test(el.tagName) && r.width < 140) {
+        angostos.push(`${ancla}: ${r.width.toFixed(0)}px`);
+      }
       if (r.width < 20 || r.height < 15 || r.left < -0.5 || r.right > vw + 0.5) {
         fuera.push(`${ancla}: left=${r.left.toFixed(0)} right=${r.right.toFixed(0)} vw=${vw}`);
       }
@@ -321,7 +328,7 @@ async function medir(page) {
       vw, docScroll: de.scrollWidth - de.clientWidth,
       bodyScroll: document.body.scrollWidth - de.clientWidth,
       mainScroll: main ? main.scrollWidth - main.clientWidth : 0,
-      hayMain: !!main, fuera, visibles, capas,
+      hayMain: !!main, fuera, angostos, visibles, capas,
       dialogos: document.querySelectorAll('dialog[open],[role="dialog"],[aria-modal="true"],.modal,.backdrop').length,
       bloqueo: [de, document.body].map((e) => getComputedStyle(e).overflow)
         .filter((o) => o === 'hidden').length,
@@ -346,6 +353,8 @@ for (const [nombre, ancho, alto] of [
         assert.equal(m.bodyScroll, 0, `body desplaza ${m.bodyScroll}px en horizontal`);
         assert.equal(m.mainScroll, 0, `main desplaza ${m.mainScroll}px en horizontal`);
         assert.deepEqual(m.fuera, [], `controles fuera del viewport o sin tamaño: ${m.fuera.join(' | ')}`);
+        assert.deepEqual(m.angostos, [],
+          `campos demasiado angostos para usarse (<140px): ${m.angostos.join(' | ')}`);
         assert.ok(m.visibles.length >= 10,
           `faltan controles (${m.visibles.length}/10): ${m.visibles.join(',')}`);
         assert.deepEqual(m.capas, [], `capa de pantalla completa: ${m.capas.join(',')}`);

@@ -57,8 +57,14 @@ const PENDIENTE = {
   client_name: 'Comprador del Golfo', product: 'Urea granulada',
 };
 
-async function abrir() {
-  const ctx = await b.newContext({ viewport: { width: 1420, height: 1100 } });
+// GOS-511 · `abrir` recibe el despacho para poder probar el caso SIN cantidad
+// declarada, que es donde la pantalla inventaba un sobrante.
+async function abrir({ pendiente = null, ancho = 1420, alto = 1100 } = {}) {
+  // Sin sombrear el de afuera: una `const` del mismo nombre en el cuerpo deja
+  // el valor por omisión en zona muerta temporal, que es un fallo que depende
+  // del motor.
+  const despacho = pendiente ?? PENDIENTE;
+  const ctx = await b.newContext({ viewport: { width: ancho, height: alto } });
   const enviado = [];
   await ctx.route('**/*', (route) => {
     const u = new URL(route.request().url());
@@ -76,7 +82,7 @@ async function abrir() {
       return json({ ok: true, modules: [
         { code: 'control-tower', name: 'Torre de Control', icon: 'ti-radar' }] });
     }
-    if (p === '/receptions/sin-acta') return json({ ok: true, despachos: [PENDIENTE] });
+    if (p === '/receptions/sin-acta') return json({ ok: true, despachos: [despacho] });
     if (p === '/receptions' && route.request().method() === 'POST') {
       enviado.push(JSON.parse(route.request().postData() || '{}'));
       return json({ ok: true, id: 1, code: 'REC-1' });
@@ -170,3 +176,163 @@ test('lo elegido VIAJA en la petición', async () => {
 });
 
 after(async () => { await b.close(); server.close(); });
+
+// ─── GOS-511 · LA PANTALLA INVENTABA UN SOBRANTE ────────────────────────────
+//
+// Nada obliga a declarar la cantidad del despacho. La pantalla hacía
+// `Number(d.planned_kg)` y `Number(null)` NO es NaN: es CERO. Así que restaba
+// contra cero y mostraba «sobran 30000000 kg» en un despacho de 30.000
+// toneladas sin cantidad declarada —un sobrante que no existe, en el número
+// que decide el reclamo, justo encima del botón de enviar el acta—.
+//
+// Y el mismo nulo se imprimía como «null kg» en la ficha del despacho y en la
+// lista de actas ya levantadas, que es la que se consulta después para
+// sostener un reclamo.
+const SIN_CANTIDAD = {
+  id: 78, code: 'DSP-GLV-2026-0078', cargo_measure: 'PESO',
+  planned_kg: null, cargo_unit_name: 'toneladas',
+  client_name: 'Comprador del Golfo', product: 'Urea granulada',
+};
+
+test('sin cantidad declarada NO escribe «null kg»', async () => {
+  const { ctx, page } = await abrir({ pendiente: SIN_CANTIDAD });
+  try {
+    const texto = await page.locator('body').innerText();
+    assert.ok(!/null\s*kg/i.test(texto),
+      'la pantalla sigue imprimiendo «null kg» donde va la cantidad despachada');
+    assert.equal(await page.locator('[data-sin-cantidad-despachada]').count(), 1,
+      'no dice que la cantidad del despacho no está declarada');
+  } finally { await ctx.close(); }
+});
+
+test('sin cantidad declarada NO inventa un sobrante', async () => {
+  const { ctx, page } = await abrir({ pendiente: SIN_CANTIDAD });
+  try {
+    await page.locator('[data-kg-recibido]').fill('30000000', { timeout: 15000 });
+    await page.waitForTimeout(300);
+
+    const texto = await page.locator('body').innerText();
+    assert.ok(!/sobran/i.test(texto),
+      'sigue mostrando un sobrante contra una cantidad que no existe');
+    assert.ok(!/llegó completo/i.test(texto),
+      'dice que llegó completo sin tener contra qué compararlo');
+    assert.equal(await page.locator('[data-sin-base-de-comparacion]').count(), 1,
+      'no avisa que lo recibido no se comparó contra nada');
+    assert.ok(/tolerancia de merma/i.test(texto),
+      'no dice que la tolerancia no se puede invocar sin base');
+  } finally { await ctx.close(); }
+});
+
+test('CON cantidad declarada la diferencia se sigue mostrando', async () => {
+  // La contraprueba del cambio de arriba: lo que no podía romperse.
+  // 30.000 kg planeados, llegan 28.500: faltan 1.500.
+  const { ctx, page } = await abrir();
+  try {
+    await page.locator('[data-kg-recibido]').fill('28500', { timeout: 15000 });
+    await page.waitForTimeout(300);
+
+    const texto = await page.locator('body').innerText();
+    assert.ok(/faltan\s*1500/i.test(texto),
+      `dejó de mostrar la diferencia con cantidad declarada: ${texto.slice(0, 300)}`);
+    assert.equal(await page.locator('[data-sin-base-de-comparacion]').count(), 0,
+      'avisa «sin comparar» en un despacho que SÍ tiene cantidad');
+  } finally { await ctx.close(); }
+});
+
+// ─── GOS-511 · EN TELÉFONO: 320 px y 390 px ─────────────────────────────────
+//
+// El cambio toca ActaDeRecibo y el Kit compartido (Chip, Field, Empty y Fallo
+// ahora reenvían atributos). Se comprueba, en los dos anchos de teléfono, que:
+//   · el aviso «sin comparar», los campos y el botón de enviar se VEN y se
+//     pueden ACCIONAR (dentro del ancho, y nada encima que tape el clic);
+//   · ni documentElement, ni body, ni main se desplazan en horizontal;
+//   · no aparece modal, dialog, bloqueo de scroll ni overlay de pantalla
+//     completa.
+for (const ancho of [320, 390]) {
+  test(`móvil ${ancho}: aviso «sin comparar», campos y botón se ven y se accionan`, async () => {
+    const { ctx, page, enviado } = await abrir({ pendiente: SIN_CANTIDAD, ancho, alto: 800 });
+    try {
+      const kg = page.locator('[data-kg-recibido]');
+      await kg.waitFor({ timeout: 15000 });
+      // El botón exige lugar y peso: sin lugar queda deshabilitado por diseño.
+      await page.locator('select').first().selectOption('BODEGA_PROPIA');
+      await kg.fill('29850');
+      await page.waitForTimeout(300);
+
+      const util = async (sel, nombre) => {
+        const el = page.locator(sel).first();
+        await el.scrollIntoViewIfNeeded();
+        assert.ok(await el.isVisible(), `${nombre} no es visible a ${ancho} px`);
+        const r = await el.evaluate((n) => {
+          const b = n.getBoundingClientRect();
+          const cx = Math.min(Math.max(b.left + b.width / 2, 0), innerWidth - 1);
+          const cy = Math.min(Math.max(b.top + b.height / 2, 0), innerHeight - 1);
+          const top = document.elementFromPoint(cx, cy);
+          return { left: b.left, right: b.right, w: b.width, h: b.height,
+                   iw: innerWidth, libre: !!top && (n === top || n.contains(top) || top.contains(n)) };
+        });
+        assert.ok(r.w > 0 && r.h > 0, `${nombre} mide cero a ${ancho} px`);
+        assert.ok(r.left >= -0.5 && r.right <= r.iw + 0.5,
+          `${nombre} se sale del ancho (${r.left}..${r.right} de ${r.iw})`);
+        assert.ok(r.libre, `${nombre} está tapado por otro elemento a ${ancho} px`);
+        return r;
+      };
+
+      await util('[data-sin-base-de-comparacion]', 'el aviso «sin comparar»');
+      await util('[data-kg-recibido]', 'el campo de kg recibidos');
+      await util('[data-enviar-acta]', 'el botón de enviar');
+      assert.ok(await page.locator('[data-enviar-acta]').isEnabled(),
+        'el botón de enviar no está habilitado con el peso recibido lleno');
+
+      // Accionable de verdad: el clic llega y el acta sale.
+      await page.locator('[data-enviar-acta]').click({ timeout: 10000 });
+      await page.waitForTimeout(400);
+      assert.equal(enviado.length, 1, `el clic a ${ancho} px no envió el acta`);
+
+      // Sin desplazamiento horizontal en los tres contenedores.
+      const desb = await page.evaluate(() => {
+        const m = document.querySelector('main');
+        const f = (n) => n ? n.scrollWidth - n.clientWidth : null;
+        return { html: f(document.documentElement), body: f(document.body), main: f(m), hayMain: !!m };
+      });
+      assert.ok(desb.hayMain, 'no hay <main>');
+      assert.ok(desb.html <= 1, `documentElement se desplaza ${desb.html}px a ${ancho} px`);
+      assert.ok(desb.body <= 1, `body se desplaza ${desb.body}px a ${ancho} px`);
+      assert.ok(desb.main <= 1, `main se desplaza ${desb.main}px a ${ancho} px`);
+    } finally { await ctx.close(); }
+  });
+
+  test(`móvil ${ancho}: sin modal, dialog, bloqueo de scroll ni overlay`, async () => {
+    const { ctx, page } = await abrir({ pendiente: SIN_CANTIDAD, ancho, alto: 800 });
+    try {
+      await page.locator('[data-kg-recibido]').fill('29850', { timeout: 15000 });
+      await page.waitForTimeout(300);
+      const r = await page.evaluate(() => {
+        const vw = innerWidth, vh = innerHeight;
+        const cubre = [...document.querySelectorAll('body *')].filter((n) => {
+          const cs = getComputedStyle(n);
+          if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+          if (cs.position !== 'fixed' && cs.position !== 'sticky') return false;
+          const b = n.getBoundingClientRect();
+          return b.width >= vw * 0.95 && b.height >= vh * 0.95;
+        }).map((n) => n.tagName + '.' + String(n.className).slice(0, 40));
+        const bloqueo = (n) => {
+          const cs = getComputedStyle(n);
+          return cs.overflow === 'hidden' || cs.overflowY === 'hidden' || cs.position === 'fixed';
+        };
+        return {
+          dialogos: document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]').length,
+          cubre,
+          bloqueoHtml: bloqueo(document.documentElement),
+          bloqueoBody: bloqueo(document.body),
+          clase: document.body.className + ' ' + document.documentElement.className,
+        };
+      });
+      assert.equal(r.dialogos, 0, 'apareció un modal/dialog');
+      assert.deepEqual(r.cubre, [], 'hay un overlay de pantalla completa');
+      assert.equal(r.bloqueoHtml, false, 'html bloquea el scroll');
+      assert.equal(r.bloqueoBody, false, 'body bloquea el scroll');
+      assert.ok(!/modal-open|no-scroll|scroll-lock/i.test(r.clase), `clase de bloqueo: ${r.clase}`);
+    } finally { await ctx.close(); }
+  });
+}

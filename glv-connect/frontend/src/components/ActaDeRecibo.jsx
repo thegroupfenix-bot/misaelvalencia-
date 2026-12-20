@@ -118,10 +118,28 @@ function Pendiente({ d, obrando, correr }) {
   // La diferencia, calculada mientras se escribe. Es el punto de la pantalla:
   // el número que decide el reclamo deja de restarse de cabeza.
   const recibido = contada ? Number(f.received_units) : Number(f.received_kg);
-  const despachado = contada ? Number(d.planned_units) : Number(d.planned_kg);
+  // ─── GOS-511 · `Number(null)` ES 0, y eso inventaba un sobrante ────────────
+  //
+  // Esto decía `Number(d.planned_units)`. Nada obliga a declarar la cantidad
+  // del despacho, y cuando falta llega nula. `Number(null)` no es NaN: es CERO.
+  //
+  // Así que la pantalla restaba contra cero y mostraba «sobran 30000000 kg» en
+  // un despacho de 30.000 toneladas sin cantidad declarada. Un sobrante que no
+  // existe, en el número que decide el reclamo, justo encima del botón de
+  // enviar el acta.
+  //
+  // `crudoDespachado` separa «no hay cantidad» de «la cantidad es cero», que es
+  // la distinción que `Number()` borra.
+  const crudoDespachado = contada ? d.planned_units : d.planned_kg;
+  const despachado = (crudoDespachado === null || crudoDespachado === undefined
+                      || crudoDespachado === "")
+    ? null : Number(crudoDespachado);
+  const sinBase = despachado === null || !Number.isFinite(despachado);
   const hayCifra = f[contada ? "received_units" : "received_kg"] !== "" &&
                    Number.isFinite(recibido);
-  const dif = hayCifra ? Number((despachado - recibido).toFixed(3)) : null;
+  // Sin base no hay diferencia que mostrar. Mostrar una sería inventarla.
+  const dif = (hayCifra && !sinBase)
+    ? Number((despachado - recibido).toFixed(3)) : null;
 
   const listo = f.place && hayCifra;
 
@@ -134,9 +152,17 @@ function Pendiente({ d, obrando, correr }) {
           <div style={{ display: "flex", gap: 8, alignItems: "baseline",
                         flexWrap: "wrap" }}>
             <strong style={{ fontSize: 13.5 }}>{d.dispatch_code}</strong>
-            <Chip tone="info">
-              {contada ? `${d.planned_units} ${unidad}` : `${d.planned_kg} kg`}
-            </Chip>
+            {/* GOS-511 · Con la cantidad nula esto escribía «null kg». No se
+                cae: se imprime y se firma. Ahora dice qué falta. */}
+            {sinBase
+              ? <span data-sin-cantidad-despachada>
+                  {/* El ancla va en el envoltorio: `Chip` no reenvía
+                      atributos, y puesta en él se pierde en silencio. */}
+                  <Chip tone="warn">sin cantidad declarada</Chip>
+                </span>
+              : <Chip tone="info">
+                  {contada ? `${despachado} ${unidad}` : `${despachado} kg`}
+                </Chip>}
             {contada && <Chip tone="neutral">tolerancia cero</Chip>}
             <Chip tone={d.dias_sin_acta > 3 ? "danger"
                       : d.dias_sin_acta > 0 ? "warn" : "neutral"} mono>
@@ -194,6 +220,23 @@ function Pendiente({ d, obrando, correr }) {
             )}
 
             {/* LA DIFERENCIA, CALCULADA AL ESCRIBIR */}
+            {/* GOS-511 · Sin base de comparación no se calla: se dice. Un acta
+                que no muestra diferencia porque NADIE REVISÓ se ve igual que
+                una donde el peso cuadró, y es lo contrario. */}
+            {sinBase && hayCifra && (
+              <div style={{ paddingBottom: 4 }} data-sin-base-de-comparacion>
+                <Chip tone="danger">sin comparar</Chip>
+                <p style={{ margin: "5px 0 0", fontSize: 12, opacity: .8 }}>
+                  Este despacho no tiene cantidad declarada, así que{" "}
+                  <strong>lo recibido no se compara contra nada</strong>: el
+                  sistema no puede decir si falta o sobra, y la tolerancia de
+                  merma no se puede invocar —se mide contra el documento de
+                  transporte—. Registre la cantidad del despacho o emita la
+                  remisión para que esta acta sirva de soporte.
+                </p>
+              </div>
+            )}
+
             {dif !== null && (
               <div style={{ paddingBottom: 4 }}>
                 {dif === 0
@@ -375,7 +418,16 @@ function Registrada({ a, obrando, correr }) {
           <div style={{ marginTop: 4, fontSize: 11.5, color: "var(--muted)" }}>
             recibido el {String(a.received_at).slice(0, 16)}
             {" · "}{etiquetaOrigen}{" "}
-            {contada ? `${a.planned_units} ${unidad}` : `${a.planned_kg} kg`}
+            {/* GOS-511 · El mismo «null kg», en el acta YA LEVANTADA. Acá pesa
+                más: esta es la que se consulta después para sostener un
+                reclamo. */}
+            {(() => {
+              const q = contada ? a.planned_units : a.planned_kg;
+              if (q === null || q === undefined || q === "") {
+                return <strong data-acta-sin-cantidad>sin cantidad declarada</strong>;
+              }
+              return contada ? `${q} ${unidad}` : `${q} kg`;
+            })()}
             {" · recibido "}
             {contada ? `${a.received_units} ${unidad}` : `${a.received_kg} kg`}
             {a.receiver_name ? ` · recibe ${a.receiver_name}` : " · SIN quien recibe"}

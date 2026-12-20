@@ -73,10 +73,10 @@ export function Btn({ children, variant = "default", disabled, style, ...rest })
 // El texto del distintivo tiene que bastar por sí solo de todos modos: en una
 // pantalla táctil no hay dónde posar el puntero, así que `title` AMPLÍA y no
 // SUSTITUYE.
-export function Chip({ children, tone: t = "neutral", mono, title }) {
+export function Chip({ children, tone: t = "neutral", mono, title, ...rest }) {
   const c = tone(t);
   return (
-    <span title={title} style={{
+    <span {...rest} title={title} style={{
       display: "inline-block",
       padding: "2px 8px",
       fontSize: mono ? 11 : 11.5,
@@ -92,9 +92,9 @@ export function Chip({ children, tone: t = "neutral", mono, title }) {
   );
 }
 
-export function Field({ label, hint, children, style }) {
+export function Field({ label, hint, children, style, ...rest }) {
   return (
-    <label style={{ display: "block", fontSize: 12.5, ...style }}>
+    <label {...rest} style={{ display: "block", fontSize: 12.5, ...style }}>
       <span style={{ display: "block", marginBottom: 4, color: "var(--muted)", fontWeight: 500 }}>
         {label}
       </span>
@@ -143,9 +143,9 @@ export function Table({ head, children }) {
   );
 }
 
-export function Empty({ icon = "○", title, hint }) {
+export function Empty({ icon = "○", title, hint, ...rest }) {
   return (
-    <div style={{
+    <div {...rest} style={{
       padding: "40px 20px",
       textAlign: "center",
       border: "1px dashed var(--line)",
@@ -178,11 +178,11 @@ export function Empty({ icon = "○", title, hint }) {
 //
 // `useDatos` ya devolvía `error` y siete pantallas no lo leían. Esto es el
 // componente que lo dice, para que no haya que escribirlo siete veces.
-export function Fallo({ error, que = "estos datos", onRecargar }) {
+export function Fallo({ error, que = "estos datos", onRecargar, ...rest }) {
   if (!error) return null;
   const detalle = error?.message || String(error || "");
   return (
-    <div role="alert" style={{
+    <div {...rest} role="alert" style={{
       padding: "16px 18px",
       // GOS-413 · `--danger` NO EXISTE. Esto funcionaba solo por el respaldo
       // `#b4232a`, que es fijo y no voltea; y el dia que alguien defina
