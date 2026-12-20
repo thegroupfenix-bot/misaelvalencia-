@@ -1056,8 +1056,9 @@ Lo que el remedido sí confirma, y es más fino que lo que la nota decía:
   · `animal_lots` no enlaza a ningún viaje: tiene `operation_id` pero ni
     `voyage_id` ni `vessel_id`, así que con varios viajes por operación no se
     sabe qué lote fue en qué buque;
-  · la DENSIDAD por cabeza no existe en ninguna parte, ni en el registro ni en
-    los límites. Ese sí era el hueco, y la nota lo señalaba bien;
+  · la densidad por cabeza SÍ EXISTE para transporte terrestre y falta para el
+    marítimo (ver la corrección de abajo: mi primera versión de esta lección
+    decía que no existía en ninguna parte, y era falso);
   · `journey_welfare_log` tampoco enlaza a un viaje, y su vocabulario
     (`stop_kind`, `location`) es de paradas en carretera.
 
@@ -1065,3 +1066,52 @@ Lo que el remedido sí confirma, y es más fino que lo que la nota decía:
 medir contra la base antes de usarse como base de un plan, igual que yo tuve que
 corregir nueve estados míos el 19 de diciembre, todos en la misma dirección:
 reportando como pendiente algo que ya estaba hecho.
+
+
+### CORRECCIÓN A ESTA MISMA LECCIÓN, media hora después de escribirla
+
+Escribí arriba que «la densidad por cabeza no existe en ninguna parte». **Es
+falso**, y es la SEXTA vez del patrón de la lección 32 — cometida DENTRO de la
+lección que lo denuncia.
+
+Existe `reg_density_rules`, con **10 filas**, su `source_citation` y su bandera
+`verified`:
+
+    BOVINO   terneros pequeños      –60 kg   0,3–0,4 m²
+    BOVINO   terneros medianos    60–140 kg   0,4–0,7 m²
+    BOVINO   terneros pesados    140–250 kg   0,7–0,95 m²
+    BOVINO   bovinos medianos    250–400 kg   0,95–1,3 m²
+    BOVINO   bovinos pesados     400–700 kg   1,3–1,6 m²
+    BOVINO   bovinos muy pesados 700–    kg   1,6–2 m²
+    OVINO    esquilados             –55 kg   0,2–0,3 m²
+    OVINO    sin esquilar           –55 kg   0,3–0,4 m²
+    PORCINO  de engorde            –100 kg   0,35–0,5 m²
+    EQUINO   adultos                        1,75–2,5 m²
+
+Y hay una función `densityRule({ speciesFamily, weightKg, scope, mode })` que
+las resuelve, con un parámetro `mode` que ya contempla que haya más de uno.
+
+**Lo cierto, y es más fino:** las diez filas son `TERRESTRE`, **ninguna es
+marítima**, y las diez están «sin verificar». Para la tarea 7 —transporte
+MARÍTIMO— el hueco es real; lo falso era decir que no existía nada.
+
+### Cómo me equivoqué, exactamente
+
+Busqué columnas de densidad DENTRO de `journey_welfare_log` y de
+`reg_journey_limits`, no las encontré, y concluí «no existe en ninguna parte».
+Nunca busqué una TABLA de densidad por su nombre.
+
+Es el mismo error de la lección 32 con otra ropa: **buscar una capacidad donde
+uno supone que estaría, en vez de buscarla por el nombre que el código le da.**
+
+Lo que lo destapó fue leer una pantalla por otro motivo y ver un componente
+llamado `Densidad`. No lo destapó ninguna detectora: las detectoras no saben que
+yo afirmé algo falso en un documento.
+
+### La regla que esto agrega
+
+Antes de escribir «X no existe» en un documento que otro va a usar como base de
+un plan, hay que buscar X **por su nombre como entidad** —tabla, función,
+componente—, y no solo como columna de las tablas que uno ya tenía abiertas. Un
+documento es más duradero que un commit: el commit lo lee quien revisa, el
+documento lo lee quien construye seis meses después.

@@ -1193,6 +1193,123 @@ function RutasConfirmadas() {
   );
 }
 
+// ─── GOS-513 · EL PERFIL NORMATIVO DEL DESTINO, Y DE QUIÉN SON ESAS REGLAS ──
+//
+// `GET /livestock/profile/:country` existía, su propio comentario decía «si cae
+// al base europeo, lo advierte», el servicio CALCULA ese aviso y la ruta lo
+// DEVUELVE —y ninguna pantalla lo pedía—. Medido: cero consumidores en todo el
+// frontend.
+//
+// Lo que eso costaba no es que faltara una tarjeta. Es que de los 61 países del
+// catálogo, SOLO CINCO tienen perfil propio —Argentina, Brasil, Colombia,
+// México y Uruguay, que son países de ORIGEN— más el base europeo. Los otros 56
+// resuelven contra el Reglamento (CE) 1/2005, incluidos todos los destinos que
+// el dueño nombró al contestar la P2: el Golfo, MENA, Argelia y China.
+//
+// O sea que quien planeara un embarque a Arabia Saudita veía reglas europeas
+// SIN SABER que son europeas. Y eso es el mismo defecto que GOS-511 cerró en el
+// acta de recibo: un resultado por omisión presentado como si fuera el
+// resultado real. Allá era «no hubo diferencia» sin haber comparado; acá es
+// «éstas son las reglas del país» sin que las haya.
+//
+// Por eso el aviso va PRIMERO y en rojo, antes de los datos del perfil, y dice
+// de qué reglamento son. Un dato prestado que no se anuncia como prestado es
+// peor que no tener el dato: con el hueco uno pregunta, con el dato equivocado
+// uno embarca.
+//
+// Lo que esta tarjeta NO hace: cargar los perfiles que faltan. Eso es norma de
+// cada destino y no se inventa —un requisito sanitario equivocado es un
+// embarque rechazado en puerto—. Es el reparto de siempre: estructura acá, dato
+// del dueño. Va en la P2 y en la P67.
+function PerfilNormativo({ pais }) {
+  const perfil = useDatos(pais ? `/livestock/profile/${pais}` : null);
+
+  if (!pais) {
+    return (
+      <Card style={{ marginBottom: 12 }}>
+        <div style={titulo}><strong>Perfil normativo del destino</strong></div>
+        <p style={{ margin: "6px 0 0", fontSize: 12.5, opacity: .75 }}>
+          Elija un país de destino abajo para ver <strong>bajo qué reglamento
+          </strong> lo está tratando el sistema.
+        </p>
+      </Card>
+    );
+  }
+
+  const p = perfil.datos;
+  const prestado = p?.scope === "BASE";
+
+  return (
+    <Card tone={prestado ? "danger" : "surface"} style={{ marginBottom: 12 }}>
+      <div style={titulo}>
+        <strong>Perfil normativo de {pais}</strong>
+        {p && (prestado
+          ? <Chip tone="danger" data-perfil-prestado>reglas PRESTADAS</Chip>
+          : <Chip tone="ok" data-perfil-propio>perfil propio del país</Chip>)}
+      </div>
+
+      <Fallo error={perfil.error} que="el perfil del país"
+             onRecargar={() => perfil.recargar()} />
+
+      {perfil.cargando && !p ? (
+        <p style={{ fontSize: 13, opacity: .7 }}>Cargando el perfil…</p>
+      ) : !p ? null : (
+        <>
+          {/* El aviso va ANTES que los datos: quien lee tiene que saber de
+              quién son las reglas antes de leerlas. */}
+          {prestado && (
+            <div style={{ marginTop: 8 }} data-aviso-perfil-prestado>
+              <p style={{ margin: 0, fontSize: 13 }}>
+                <strong>Éstas NO son las reglas de {pais}.</strong> El sistema no
+                tiene un perfil propio para ese país y está aplicando el{" "}
+                <strong>{p.norm_refs || "reglamento base"}</strong>. Sirve para
+                planear, <strong>no para sostener un embarque</strong>: cada
+                destino exige lo suyo y un requisito equivocado es carga
+                rechazada en puerto.
+              </p>
+              {p.fallback_reason && (
+                <p style={{ margin: "6px 0 0", fontSize: 12, opacity: .8 }}>
+                  {p.fallback_reason}
+                </p>
+              )}
+            </div>
+          )}
+
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap",
+                        marginTop: 10 }}>
+            {p.permit_name && <Chip>{p.permit_name}</Chip>}
+            {p.permit_doc && <Chip mono>{p.permit_doc}</Chip>}
+            {p.id_scheme && <Chip mono>identificación {p.id_scheme}</Chip>}
+            <Chip tone={p.checkpoint_required ? "warn" : "neutral"}>
+              {p.checkpoint_required
+                ? "exige punto de control"
+                : "sin punto de control"}
+            </Chip>
+            {p.effective_from && <Chip mono>desde {p.effective_from}</Chip>}
+          </div>
+
+          {p.issuing_body && (
+            <p style={{ margin: "8px 0 0", fontSize: 12.5 }}>
+              Lo expide: <strong>{p.issuing_body}</strong>
+            </p>
+          )}
+          {p.notes && (
+            <p style={{ margin: "6px 0 0", fontSize: 12, opacity: .8 }}>
+              {p.notes}
+            </p>
+          )}
+
+          {/* `reg_profiles` no tiene columna `verified`, a diferencia de
+              `reg_density_rules` y `reg_journey_limits`. Así que `Fuente`
+              recibe `verified` sin definir y dice «sin verificar», que es la
+              verdad: nadie ha confirmado este perfil contra el texto oficial. */}
+          <Fuente source={p.source_citation} verified={p.verified} />
+        </>
+      )}
+    </Card>
+  );
+}
+
 function Requisitos() {
   const clases = useDatos("/livestock/health-requirement-kinds");
   const [filtro, setFiltro] = useState({ origen: "", destino: "" });
@@ -1230,6 +1347,10 @@ function Requisitos() {
 
   return (
     <div>
+      {/* GOS-513 · Primero BAJO QUÉ REGLAMENTO está el destino, y solo después
+          los requisitos que alguien cargó. Leer los requisitos de una ruta sin
+          saber que el perfil del país es prestado es leerlos al revés. */}
+      <PerfilNormativo pais={filtro.destino.trim().toUpperCase()} />
       <Card>
         <div style={titulo}>
           <strong>Requisitos por ruta</strong>
