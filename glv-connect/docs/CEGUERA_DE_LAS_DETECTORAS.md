@@ -1164,3 +1164,46 @@ Construirle una tarjeta sería volver a mostrar lo que ya está en el formulario
 **Un extremo sin pantalla no es por sí mismo un defecto.** Lo es cuando el dato
 que sirve no está en ninguna otra parte. Tratar la lista como una cola de
 trabajo es cómo se agregan pantallas que nadie pidió.
+
+## 35 · En una rama compartida, el remoto se mueve entre el push y la PR
+
+Escribí una PR que decía «cambio solo de documentación» y cuya lista de
+validación afirmaba «árbol limpio, sin cambios de código». Llevaba DOS commits:
+el mío de documentación y uno de otra sesión con código —`ActaDeRecibo.jsx` y su
+prueba de navegador—.
+
+La mezclé sobre esa premisa.
+
+### Cómo pasó
+
+Otra sesión trabaja en esta misma rama. Entre que empujé y que abrí la PR, su
+commit ya estaba. Y yo **describí el contenido de memoria, a partir de mi propio
+commit, en vez de leer la lista de archivos de la PR**.
+
+### Lo que salvó el resultado, y por qué no cuenta como método
+
+El árbol que quedó en `main` resultó idéntico al que yo había verificado
+—`git diff --stat` vacío—, así que estaba cubierto por la puerta verde en las
+tres zonas, 20/20 del navegador y 4/4 de la detectora de desfase.
+
+Pero esas verificaciones las corrí DESPUÉS de mezclar, creyendo que mezclaba
+solo texto. Que saliera bien fue suerte.
+
+### Por qué importa más de lo que parece
+
+Yo mismo había corregido, horas antes, una PR cuya descripción no correspondía a
+su contenido, con el argumento de que «un PR que no se puede auditar no sirve».
+Y volví a cometerlo en la dirección contraria: describí de menos en vez de de
+más.
+
+Una descripción que dice «solo documentos» hace que quien revisa **no mire el
+código**. Es peor que no describir: invita a saltarse la revisión.
+
+### La regla
+
+**La descripción de una PR se escribe leyendo la lista de archivos de la PR**,
+no el commit propio. En una rama compartida eso no es pedantería: es la única
+forma de saber qué se está mezclando.
+
+Y una PR que resulte llevar código cuando uno creía que llevaba texto **se
+verifica antes de mezclar**, no después.
