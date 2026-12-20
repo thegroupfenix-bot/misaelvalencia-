@@ -2207,7 +2207,7 @@ db.exec(`
   ('Puerto de Rosario','AR','ARROS','SEA'),
   ('Puerto de Shanghai','CN','CNSGH','SEA'),
   ('Puerto de Rotterdam','NL','NLRTM','SEA'),
-  ('Puerto de Santos','BR','BRSST','SEA'),
+  ('Puerto de Santos','BR','BRSSZ','SEA'),
   ('Puerto de Callao','PE','PECLL','SEA'),
   ('Puerto de Valparaíso','CL','CLVAP','SEA'),
   ('Puerto de Cartagena','CO','COCTG','SEA'),
@@ -2246,8 +2246,18 @@ db.exec(`
 // quien lo sembró, y cambiar el nombre o el código son cosas distintas.
 safeAlter("ALTER TABLE op_ports ADD COLUMN verified INTEGER NOT NULL DEFAULT 0");
 
-// Santos: el estándar es BRSSZ. Se corrige antes de sembrar, o el puerto
-// quedaría dos veces con dos códigos.
+// ─── Santos: el estándar es BRSSZ, y la corrección TIENE que ser idempotente ─
+//
+// Mi primera versión era un `UPDATE … WHERE locode='BRSST'` a secas, y TUMBABA
+// EL SERVIDOR EN EL SEGUNDO ARRANQUE. La siembra de arriba volvía a insertar
+// BRSST —ya no existía, así que `INSERT OR IGNORE` lo creaba de nuevo— y el
+// `UPDATE` chocaba contra el único de BRSSZ.
+//
+// La siembra ya trae el código correcto, así que una base nueva nunca ve BRSST.
+// Lo de abajo es solo para las bases que YA lo tienen: si además existe el
+// nuevo, el viejo es un duplicado y se borra; si no, se renombra.
+db.prepare(`DELETE FROM op_ports WHERE locode = 'BRSST'
+  AND EXISTS (SELECT 1 FROM op_ports WHERE locode = 'BRSSZ')`).run();
 db.prepare("UPDATE op_ports SET locode = 'BRSSZ' WHERE locode = 'BRSST'").run();
 
 db.exec(`
@@ -2280,6 +2290,45 @@ db.exec(`
   ('Puerto de São Francisco do Sul','BR','BRSFS','SEA'),
   ('Puerto de Manaos','BR','BRMAO','RIVER');
 `);
+
+// ─── GOS-522c · TRES SIEMBRAS QUE CRECÍAN EN CADA REINICIO ──────────────────
+//
+// Lo encontró la prueba `la-siembra-sobrevive-al-reinicio`, escrita para
+// atrapar un defecto MÍO —la corrección de Santos tumbaba el servidor en el
+// segundo arranque— y que de paso destapó éste, que ya existía: la base crecía
+// VEINTIDÓS FILAS EN CADA ARRANQUE.
+//
+//   logistics_task_templates  +14
+//   charter_parties            +7
+//   rt_concepts                +1
+//
+// Las tres usan `INSERT OR IGNORE`, y ahí está el engaño: OR IGNORE solo salta
+// la fila cuando CHOCA CONTRA UNA RESTRICCIÓN ÚNICA. Sin índice único no hay
+// contra qué chocar, así que inserta de nuevo, calladamente, cada vez.
+//
+// La peor de las tres es la de plantillas de tareas: duplicadas, una operación
+// recibiría su lista de tareas dos veces, luego tres, luego cuatro. No es que
+// la base engorde: es que el trabajo se multiplica solo.
+//
+// Primero se borran los duplicados que ya haya —se conserva el de menor id, que
+// es el original— y después se crea el índice. En ese orden, porque crear el
+// índice sobre una tabla con duplicados falla y tumbaría el arranque.
+for (const [tabla, llave] of [
+  ["logistics_task_templates", "trigger_status, title"],
+  ["charter_parties",          "name, type"],
+  ["rt_concepts",              "code, organization_id"],
+]) {
+  try {
+    db.prepare(`DELETE FROM ${tabla} WHERE id NOT IN (
+      SELECT MIN(id) FROM ${tabla} GROUP BY ${llave})`).run();
+    db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_${tabla}_unico
+             ON ${tabla}(${llave})`);
+  } catch (e) {
+    // Una siembra que no se puede desduplicar no debe impedir que el servidor
+    // arranque: se queda como estaba y se nota en el arranque siguiente.
+    console.warn(`[siembra] no se pudo hacer única ${tabla}: ${e.message}`);
+  }
+}
 
 // Add logistics_op_id to tasks (idempotent)
 safeAlter("ALTER TABLE tasks ADD COLUMN logistics_op_id INTEGER REFERENCES logistics_ops(id)");
