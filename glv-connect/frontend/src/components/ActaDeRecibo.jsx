@@ -152,6 +152,9 @@ function Pendiente({ d, obrando, correr }) {
   // que la APLICA al comparar: una copia acá sería mostrar un número
   // distinto del que el sistema usa.
   const tolDelLugar = srv.datos?.tolerancias?.[f.place] || null;
+  // Quién responde: MANDA el servidor; `RESPONSABLE` es solo el respaldo del
+  // primer dibujo, antes de que llegue la respuesta.
+  const quienResponde = srv.datos?.responsable?.[f.place] || RESPONSABLE[f.place];
 
 
   // La diferencia, calculada mientras se escribe. Es el punto de la pantalla:
@@ -236,14 +239,12 @@ function Pendiente({ d, obrando, correr }) {
           </Field>
 
           {/* A quién le va a quedar la novedad, dicho ANTES de guardar. */}
-          {f.place && (srv.datos?.responsable?.[f.place]
-                       || RESPONSABLE[f.place]) && (
+          {f.place && quienResponde && (
             <div style={{ fontSize: 12.5, padding: "8px 11px", borderRadius: 7,
                           background: "var(--warn-bg)",
                           border: "1px solid var(--warn-bd)" }}>
               Si falta carga, la novedad va a sugerir que responde{" "}
-              <strong>{RESPONSABLE[f.place]
-                       || srv.datos.responsable[f.place]}</strong>.
+              <strong data-responsable>{quienResponde}</strong>.
             </div>
           )}
 
@@ -256,6 +257,7 @@ function Pendiente({ d, obrando, correr }) {
           {f.place && tolDelLugar && (
             <div data-tolerancia-del-lugar
                  style={{ fontSize: 12.5, padding: "9px 11px", borderRadius: 7,
+                          overflowWrap: "anywhere",
                           background: "var(--info-bg)",
                           border: "1px solid var(--info-bd)" }}>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap",
@@ -264,10 +266,14 @@ function Pendiente({ d, obrando, correr }) {
                 {tolDelLugar.pct != null
                   ? <Chip tone="info" mono>tolerancia {tolDelLugar.pct} %</Chip>
                   : tolDelLugar.pct_min != null
-                    ? <Chip tone="warn" mono>
-                        se pacta · uso normal {tolDelLugar.pct_min}–
-                        {tolDelLugar.pct_max} %
-                      </Chip>
+                    ? <>
+                        {/* `Chip` no parte línea: a 320 px un chip largo
+                            desbordaba la tarjeta. El chip es corto y el
+                            rango va en texto que sí envuelve. */}
+                        <Chip tone="warn">se pacta</Chip>
+                        <span>uso normal {tolDelLugar.pct_min}–
+                          {tolDelLugar.pct_max} %</span>
+                      </>
                     : <Chip tone="warn">sin tolerancia fijada</Chip>}
               </div>
               <p style={{ margin: 0 }}>{tolDelLugar.fundamento}</p>

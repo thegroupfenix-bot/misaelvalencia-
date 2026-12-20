@@ -87,7 +87,7 @@ const TOLERANCIAS = {
 // GOS-511 · `abrir` recibe el despacho para poder probar el caso SIN cantidad
 // declarada, que es donde la pantalla inventaba un sobrante.
 async function abrir({ pendiente = null, ancho = 1420, alto = 1100,
-                       lugares = LUGARES } = {}) {
+                       lugares = LUGARES, responsable = RESPONSABLE } = {}) {
   // Sin sombrear el de afuera: una `const` del mismo nombre en el cuerpo deja
   // el valor por omisión en zona muerta temporal, que es un fallo que depende
   // del motor.
@@ -114,7 +114,7 @@ async function abrir({ pendiente = null, ancho = 1420, alto = 1100,
     // `lugares` es parametrizable para poder probar que el CONJUNTO sale del
     // servidor y no de la copia local de la pantalla.
     if (p === '/receptions/lugares') {
-      return json({ ok: true, lugares, responsable: RESPONSABLE,
+      return json({ ok: true, lugares, responsable,
                     tolerancias: TOLERANCIAS });
     }
     if (p === '/receptions/sin-acta') return json({ ok: true, despachos: [despacho] });
@@ -208,6 +208,144 @@ test('lo elegido VIAJA en la petición', async () => {
     assert.fail('el formulario no llegó a enviarse: revise los campos obligatorios');
   }
   await ctx.close();
+});
+
+// ─── GOS-514b · TARJETAS DE PUERTO Y TRANSPORTE EN 1440, 390 Y 320 PX ────────
+//
+// Se comprueba en escritorio y en los dos anchos de teléfono que cada tarjeta
+// muestre su cifra, su fundamento, su soporte y su aviso; que el responsable
+// sea el que SIRVE la API (los valores del servidor son distintos a propósito
+// de la copia local de la pantalla); que el select y los controles se vean y
+// se accionen; que nada se desplace en horizontal y que no haya modal, dialog,
+// bloqueo de scroll ni overlay fixed/sticky de pantalla completa.
+const RESPONSABLE_API = { TRANSPORTE: 'TRANSPORTADORA-API',
+                          BODEGA_CLIENTE: 'CLIENTE-API',
+                          PUERTO: 'AGENTE-PORTUARIO-API', BODEGA_PROPIA: null };
+
+async function medirPantalla(page, ancho, nombre) {
+  const util = async (sel, que) => {
+    const el = page.locator(sel).first();
+    await el.scrollIntoViewIfNeeded();
+    assert.ok(await el.isVisible(), `${que} no es visible a ${ancho} px (${nombre})`);
+    const r = await el.evaluate((n) => {
+      const b = n.getBoundingClientRect();
+      const cx = Math.min(Math.max(b.left + b.width / 2, 0), innerWidth - 1);
+      const cy = Math.min(Math.max(b.top + b.height / 2, 0), innerHeight - 1);
+      const top = document.elementFromPoint(cx, cy);
+      return { left: b.left, right: b.right, w: b.width, h: b.height, iw: innerWidth,
+               libre: !!top && (n === top || n.contains(top) || top.contains(n)) };
+    });
+    assert.ok(r.w > 0 && r.h > 0, `${que} mide cero a ${ancho} px`);
+    assert.ok(r.left >= -0.5 && r.right <= r.iw + 0.5,
+      `${que} se sale del ancho a ${ancho} px (${r.left}..${r.right} de ${r.iw})`);
+    assert.ok(r.libre, `${que} está tapado a ${ancho} px`);
+  };
+  await util('[data-lugar]', 'el select de lugar');
+  await util('[data-tolerancia-del-lugar]', 'la tarjeta de tolerancia');
+  await util('[data-responsable]', 'el responsable');
+  await util('[data-kg-recibido]', 'el campo de kg');
+  await util('[data-enviar-acta]', 'el botón de enviar');
+
+  const desb = await page.evaluate(() => {
+    const m = document.querySelector('main');
+    const f = (n) => n ? n.scrollWidth - n.clientWidth : null;
+    return { html: f(document.documentElement), body: f(document.body),
+             main: f(m), hayMain: !!m };
+  });
+  assert.ok(desb.hayMain, 'no hay <main>');
+  assert.ok(desb.html <= 1, `document se desplaza ${desb.html}px a ${ancho} px`);
+  assert.ok(desb.body <= 1, `body se desplaza ${desb.body}px a ${ancho} px`);
+  assert.ok(desb.main <= 1, `main se desplaza ${desb.main}px a ${ancho} px`);
+
+  const r = await page.evaluate(() => {
+    const vw = innerWidth, vh = innerHeight;
+    const cubre = [...document.querySelectorAll('body *')].filter((n) => {
+      const cs = getComputedStyle(n);
+      if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+      if (cs.position !== 'fixed' && cs.position !== 'sticky') return false;
+      const b = n.getBoundingClientRect();
+      return b.width >= vw * 0.95 && b.height >= vh * 0.95;
+    }).map((n) => n.tagName + '.' + String(n.className).slice(0, 40));
+    const bloqueo = (n) => { const cs = getComputedStyle(n);
+      return cs.overflow === 'hidden' || cs.overflowY === 'hidden' || cs.position === 'fixed'; };
+    return {
+      dialogos: document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]').length,
+      cubre, bloqueoHtml: bloqueo(document.documentElement),
+      bloqueoBody: bloqueo(document.body),
+      clase: document.body.className + ' ' + document.documentElement.className };
+  });
+  assert.equal(r.dialogos, 0, `apareció un modal/dialog a ${ancho} px`);
+  assert.deepEqual(r.cubre, [], `overlay de pantalla completa a ${ancho} px`);
+  assert.equal(r.bloqueoHtml, false, 'html bloquea el scroll');
+  assert.equal(r.bloqueoBody, false, 'body bloquea el scroll');
+  assert.ok(!/modal-open|no-scroll|scroll-lock/i.test(r.clase), `clase de bloqueo: ${r.clase}`);
+}
+
+for (const ancho of [1440, 390, 320]) {
+  test(`${ancho} px: tarjeta de PUERTO completa, responsable de la API y sin capas`, async () => {
+    const { page, ctx } = await abrir({ ancho, alto: ancho >= 1000 ? 1000 : 800,
+                                        responsable: RESPONSABLE_API });
+    try {
+      const sel = page.locator('[data-lugar]');
+      await sel.waitFor({ timeout: 15000 });
+      assert.ok(await sel.isEnabled(), 'el select de lugar no es accionable');
+      await sel.selectOption('PUERTO');
+      await page.locator('[data-tolerancia-del-lugar]').waitFor({ timeout: 10000 });
+      await page.locator('[data-kg-recibido]').fill('29850');
+      await page.waitForTimeout(300);
+
+      const t = await page.locator('[data-tolerancia-del-lugar]').innerText();
+      assert.ok(/5 %/.test(t), `falta el porcentaje: ${t.slice(0, 120)}`);
+      assert.ok(/Decreto 1165/.test(t), 'falta el fundamento');
+      assert.ok(/Exige:/.test(t) && /calados/i.test(t), 'falta el soporte exigido');
+      assert.ok(/no basta/i.test(t), 'falta el aviso aplicable');
+      assert.equal(await page.locator('[data-responsable]').innerText(),
+        'AGENTE-PORTUARIO-API', 'el responsable no es el que sirve la API');
+      await medirPantalla(page, ancho, 'PUERTO');
+    } finally { await ctx.close(); }
+  });
+
+  test(`${ancho} px: tarjeta de TRANSPORTE completa, responsable de la API y sin capas`, async () => {
+    const { page, ctx } = await abrir({ ancho, alto: ancho >= 1000 ? 1000 : 800,
+                                        responsable: RESPONSABLE_API });
+    try {
+      const sel = page.locator('[data-lugar]');
+      await sel.waitFor({ timeout: 15000 });
+      assert.ok(await sel.isEnabled(), 'el select de lugar no es accionable');
+      await sel.selectOption('TRANSPORTE');
+      await page.locator('[data-tolerancia-del-lugar]').waitFor({ timeout: 10000 });
+      await page.locator('[data-kg-recibido]').fill('29850');
+      await page.waitForTimeout(300);
+
+      const t = await page.locator('[data-tolerancia-del-lugar]').innerText();
+      assert.ok(/se pacta/i.test(t), 'no dice que se pacta');
+      assert.ok(/0[.,]2/.test(t) && /0[.,]5/.test(t), 'falta el rango de uso');
+      assert.ok(/C[óo]digo de Comercio/i.test(t), 'falta el fundamento');
+      assert.ok(/Exige:/.test(t) && /b[aá]scula/i.test(t), 'falta el soporte exigido');
+      assert.ok(/No se aplica sola:/.test(t), 'falta el aviso aplicable');
+      assert.equal(await page.locator('[data-responsable]').innerText(),
+        'TRANSPORTADORA-API', 'el responsable no es el que sirve la API');
+      await medirPantalla(page, ancho, 'TRANSPORTE');
+    } finally { await ctx.close(); }
+  });
+}
+
+test('CONTRAPRUEBA: si el servidor cambia el responsable, la pantalla lo sigue', async () => {
+  // La copia local dice «la transportadora» / «el cliente». Si la pantalla la
+  // usara primero, ningún cambio del servidor se vería.
+  for (const [lugar, valor] of [['TRANSPORTE', 'EL CONSIGNATARIO'],
+                                ['BODEGA_CLIENTE', 'EL ASEGURADOR']]) {
+    const { page, ctx } = await abrir({
+      responsable: { ...RESPONSABLE_API, [lugar]: valor } });
+    try {
+      await page.locator('[data-lugar]').selectOption(lugar, { timeout: 15000 });
+      await page.locator('[data-responsable]').waitFor({ timeout: 10000 });
+      const mostrado = await page.locator('[data-responsable]').innerText();
+      assert.equal(mostrado, valor, `${lugar}: mostró «${mostrado}» y no lo del servidor`);
+      assert.notEqual(mostrado, 'la transportadora');
+      assert.notEqual(mostrado, 'el cliente');
+    } finally { await ctx.close(); }
+  }
 });
 
 after(async () => { await b.close(); server.close(); });
