@@ -1500,6 +1500,32 @@ db.exec(`
   INSERT OR IGNORE INTO glv_code_sequences(entity_code, last_seq) VALUES ('GLV-BR', 0);
 `);
 
+// ─── GOS-524 · EL PISO DE LA SERIE COLOMBIANA, PEDIDO POR EL DUEÑO ──────────
+//
+// «GLV-CO-CLI-2026-01107 es el que quiero que quede registrado para el cliente
+// SOCIEDAD COMERCIALIZADORA PROIMEX S.A.»
+//
+// La serie estaba en cero, así que el primer cliente aprobado habría salido
+// 00001. Se sube el piso a 1106 para que el SIGUIENTE sea 01107.
+//
+// POR QUÉ ES UN PISO Y NO UNA ASIGNACIÓN
+//
+// Asignarle el número a un cliente concreto desde la siembra sería escribir en
+// la base de producción desde el código, a ciegas: acá no está ese cliente —la
+// base de este contenedor es efímera— y el día que alguien corra esto contra
+// otra base le pondría el número a quien no es.
+//
+// El piso es honesto: dice desde dónde cuenta la serie, y QUIÉN se lleva el
+// 01107 lo decide quien apruebe primero. Queda dicho al dueño que apruebe a
+// PROIMEX antes que a nadie más.
+//
+// `MAX` y no asignación directa: si la serie ya pasó de 1106 —porque el
+// servidor lleva tiempo andando— bajarla repartiría códigos YA USADOS, y
+// `glv_code_permanent` es único: el alta siguiente fallaría. Un piso solo
+// empuja hacia arriba.
+db.prepare(`UPDATE glv_code_sequences SET last_seq = MAX(last_seq, 1106)
+  WHERE entity_code = 'GLV-CO'`).run();
+
 // ─── Migration: clear plaintext PII from clients inserted via WEB_KYC ────────
 // PII fields (company, representative, email, phone, tax_id) must reside only in
 // clients.kyc_data (AES-256-GCM). Rows that already have kyc_data (encrypted backup)
