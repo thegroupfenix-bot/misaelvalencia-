@@ -43,8 +43,50 @@ router.get("/authorities", requirePerm(M, "VER"), guard((req, res) => {
 }));
 
 // El perfil normativo del país. Si cae al base europeo, lo advierte.
+//
+// ─── GOS-513 · LOS CAMPOS SE NOMBRAN, NO SE ESPARCEN ────────────────────────
+//
+// Esto era `{ ok: true, ...ah.profileFor(...) }`. El esparcido tenía dos
+// costos, y el segundo lo cobró una detectora:
+//
+//   1. DEVOLVÍA LA FILA ENTERA. Lo que la tabla tenga, la API lo expone: el
+//      día que `reg_profiles` gane una columna, esa columna sale publicada sin
+//      que nadie lo decida. Un contrato de API no se declara por omisión.
+//
+//   2. NINGUNA DETECTORA PODÍA MEDIRLO. `pantalla-ganaderia-lee-campos-reales`
+//      comprueba que la pantalla no lea campos que ninguna respuesta devuelve,
+//      y lo hace buscando nombres LITERALES en las rutas. Con el esparcido no
+//      hay nombres que buscar, así que los nueve campos del perfil salían como
+//      inexistentes y la prueba se ponía roja.
+//
+// La salida fácil era meter los nueve en la lista de excepciones de esa prueba.
+// El propio archivo advierte contra eso: «excusas para que un detector mida
+// menos… la maniobra que convierte un detector en un sello de goma». Así que se
+// nombran acá, que además arregla el primer costo.
+//
+// `scope` y `fallback_reason` los pone el servicio, no la tabla: dicen si el
+// perfil es del país o prestado del base europeo, y es lo que la pantalla
+// anuncia en rojo.
 router.get("/profile/:country", requirePerm(M, "VER"), guard((req, res) => {
-  res.json({ ok: true, ...ah.profileFor(req.params.country, req.query.on_date) });
+  const p = ah.profileFor(req.params.country, req.query.on_date);
+  if (!p) return res.json({ ok: true, scope: null });
+  res.json({
+    ok: true,
+    scope: p.scope,
+    fallback_reason: p.fallback_reason ?? null,
+    country_code: p.country_code,
+    country_name: p.country_name,
+    permit_doc: p.permit_doc,
+    permit_name: p.permit_name,
+    issuing_body: p.issuing_body,
+    checkpoint_required: p.checkpoint_required,
+    id_scheme: p.id_scheme,
+    norm_refs: p.norm_refs,
+    effective_from: p.effective_from,
+    effective_to: p.effective_to,
+    source_citation: p.source_citation,
+    notes: p.notes,
+  });
 }));
 
 // ─── Capacidad y densidad ────────────────────────────────────────────────────

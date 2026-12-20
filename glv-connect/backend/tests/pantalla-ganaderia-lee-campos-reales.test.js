@@ -128,6 +128,33 @@ test("cada campo que la pantalla lee existe en alguna respuesta", async () => {
   anotar(viaje.body);
   (viaje.body.legs || []).forEach(anotar);
 
+  // ─── GOS-513 · El perfil normativo del destino ────────────────────────────
+  //
+  // La pestaña de requisitos sanitarios abre con el perfil del país, y lee sus
+  // nueve campos. Sin estas dos llamadas ninguno se comparaba contra nada, que
+  // es el mismo descuido que el comentario de `tas` ya dejó escrito arriba: una
+  // pestaña nueva que lee una respuesta nueva obliga a ejercitar esa respuesta
+  // acá, o la prueba la da por inexistente.
+  //
+  // Van DOS países a propósito, porque las dos ramas devuelven campos
+  // distintos: BR tiene perfil propio y SA cae al base europeo, y solo esa
+  // segunda trae `fallback_reason`.
+  const perfilPropio = await call("GET", "/livestock/profile/BR", t);
+  assert.equal(perfilPropio.status, 200, JSON.stringify(perfilPropio.body));
+  assert.equal(perfilPropio.body.scope, "PAIS",
+    "Brasil debería tener perfil propio: si no, la siembra de `reg_profiles` " +
+    "cambió y esta prueba dejó de cubrir la rama del perfil propio");
+  anotar(perfilPropio.body);
+
+  const perfilPrestado = await call("GET", "/livestock/profile/SA", t);
+  assert.equal(perfilPrestado.status, 200, JSON.stringify(perfilPrestado.body));
+  assert.equal(perfilPrestado.body.scope, "BASE",
+    "Arabia Saudita debería caer al perfil base: si ya tiene el suyo, cámbiese " +
+    "acá por otro destino sin perfil, que de 61 países hay 56");
+  assert.ok(perfilPrestado.body.fallback_reason,
+    "el perfil prestado no trae el motivo, que es lo que la pantalla anuncia");
+  anotar(perfilPrestado.body);
+
   const alist = await call("POST", "/livestock/readiness", { ...t, body: { items: [] } });
   assert.equal(alist.status, 200, JSON.stringify(alist.body));
   anotar(alist.body);
