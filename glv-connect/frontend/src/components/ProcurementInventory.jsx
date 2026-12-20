@@ -34,6 +34,7 @@ import { OrdenesDeServicio } from "./OrdenesDeServicio.jsx";
 // porque es quien trata con proveedores, y porque el dueño los separó: uno
 // tiene cuentas por cobrar y el otro por pagar.
 import { Proveedores } from "./Proveedores.jsx";
+import Bodegas from "./Bodegas.jsx";
 
 export default function ProcurementInventory({ user, showNotif }) {
   const [tab, setTab] = useState("overview");
@@ -102,9 +103,11 @@ export default function ProcurementInventory({ user, showNotif }) {
     {tab === "catalog" && <div style={{ display: "grid", gridTemplateColumns: "minmax(280px, 0.9fr) minmax(0, 1.5fr)", gap: 16 }}>
       <div style={card}><h3 style={{ marginTop: 0 }}>Nuevo artículo</h3><form onSubmit={e => submit(e, "/procurement/items", Object.fromEntries(new FormData(e.currentTarget)), "Artículo creado.")}>
         <Field label="SKU"><input required name="sku" style={input}/></Field><Field label="Nombre"><input required name="name" style={input}/></Field><Field label="Unidad"><input required name="unit" defaultValue="und" style={input}/></Field><Field label="Stock mínimo"><input name="minimum_stock" type="number" min="0" defaultValue="0" style={input}/></Field><Field label="Costo estándar"><input name="standard_cost" type="number" min="0" step="0.01" defaultValue="0" style={input}/></Field><Field label="Moneda"><input name="currency" defaultValue="USD" style={input}/></Field><button style={button}>Crear artículo</button></form>
-        {canManageWarehouses && <><hr style={{ border: 0, borderTop: "1px solid var(--color-border-tertiary)", margin: "18px 0" }}/><h3 style={{ marginTop: 0 }}>Nueva bodega</h3><form onSubmit={e => submit(e, "/procurement/warehouses", Object.fromEntries(new FormData(e.currentTarget)), "Bodega creada.")}>
-        <Field label="Código"><input required name="code" style={input}/></Field><Field label="Nombre"><input required name="name" style={input}/></Field><Field label="País"><input name="country" style={input}/></Field><Field label="Dirección"><input name="address" style={input}/></Field><button style={button}>Crear bodega</button></form></>}</div>
-      <div style={card}><h3 style={{ marginTop: 0 }}>Artículos registrados</h3><Table rows={data.items} columns={[{label:"SKU",key:"sku"},{label:"Artículo",key:"name"},{label:"Unidad",key:"unit"},{label:"Mínimo",key:"minimum_stock"},{label:"Costo",render:r=>r.standard_cost+" "+r.currency}]}/><h3>Bodegas</h3><Table rows={data.warehouses} columns={[{label:"Código",key:"code"},{label:"Bodega",key:"name"},{label:"País",key:"country"}]}/></div>
+        </div>
+      <div style={card}><h3 style={{ marginTop: 0 }}>Artículos registrados</h3><Table rows={data.items} columns={[{label:"SKU",key:"sku"},{label:"Artículo",key:"name"},{label:"Unidad",key:"unit"},{label:"Mínimo",key:"minimum_stock"},{label:"Costo",render:r=>r.standard_cost+" "+r.currency}]}/></div>
+      {/* GOS-510 · Bodegas: crear CON su moneda, declararla despues y sus
+          ubicaciones. Reemplaza el formulario simple que estaba aca. */}
+      <div style={{ gridColumn: "1 / -1" }}><Bodegas puedeGestionar={canManageWarehouses}/></div>
     </div>}
 
     {tab === "requests" && <div style={{ display: "grid", gridTemplateColumns: "minmax(320px, 1fr) minmax(0, 1.4fr)", gap: 16 }}>
