@@ -26,7 +26,37 @@ import Adjuntos from "./Adjuntos.jsx";
 import { useAccion, inputEstilo } from "./ui/Acciones.jsx";
 import { apiFetch } from "../api.js";
 
-const RESPONSABLE = { TRANSPORTE: "la transportadora", BODEGA_CLIENTE: "el cliente" };
+// ─── GOS-514 · EL CONJUNTO DE LUGARES SALE DEL SERVIDOR, NO DE ACÁ ──────────
+//
+// `GET /receptions/lugares` existía y ninguna pantalla la llamaba: medido, cero
+// consumidores. Y servía TRES cosas que esta pantalla llevaba por su cuenta o
+// no mostraba:
+//
+//   · los lugares, que acá estaban escritos a mano. Hoy coinciden con los
+//     cuatro del servidor, pero el día que el servidor gane un quinto, esta
+//     pantalla no lo ofrece. Es el defecto que el repositorio ya nombró en
+//     Proveedores: «si la pantalla llevara su propia copia de la máquina de
+//     estados, el día que cambie una en el servidor ofrecería un botón que el
+//     servidor rechaza»;
+//   · quién responde por un faltante, que también estaba duplicado acá;
+//   · y la TOLERANCIA DE MERMA de cada lugar, que no se mostraba en ninguna
+//     parte. En el puerto la DIAN admite hasta el 5 % del Decreto 1165 pero
+//     exige báscula autorizada o calados más justificación técnica; en el
+//     trayecto terrestre no hay porcentaje de ley y se pacta. Quien levanta el
+//     acta tiene que ver eso AL ELEGIR el lugar, no enterarse después de que su
+//     acta no sirve de soporte.
+//
+// Las ETIQUETAS sí se quedan acá: son texto para leer, no un conjunto de
+// valores. Lo que no puede quedarse es CUÁLES existen.
+// El nombre se conserva —no `RESPONSABLE_LOCAL`— porque
+// `los-lugares-del-acta-no-se-desfasan` lo busca por ese nombre exacto para
+// comprobar que los dos lados digan lo mismo. Renombrarlo rompió esa detectora,
+// que es la que YA vigilaba este desfase antes de que yo tocara nada.
+//
+// Hoy es el RESPALDO: manda el `responsable` que sirve el servidor, y esto
+// queda para el primer dibujo, antes de que la respuesta llegue.
+const RESPONSABLE = { TRANSPORTE: "la transportadora",
+                      BODEGA_CLIENTE: "el cliente" };
 
 const ETIQUETA_LUGAR = {
   TRANSPORTE: "En transporte / al descargar del camión",
@@ -105,6 +135,10 @@ export function ActaDeRecibo() {
 
 function Pendiente({ d, obrando, correr }) {
   const [abierto, setAbierto] = useState(false);
+  // GOS-514 · Los lugares, los responsables y la tolerancia de cada uno, del
+  // servidor. Se pide solo al abrir el formulario: la lista de pendientes puede
+  // traer decenas de despachos y no tiene sentido pedirlo por cada tarjeta.
+  const srv = useDatos(abierto ? "/receptions/lugares" : null);
   const contada = d.cargo_measure === "UNIDADES";
   const unidad = d.cargo_unit_name || "unidades";
 
@@ -114,6 +148,11 @@ function Pendiente({ d, obrando, correr }) {
     // GOS-509 · Con qué se pesó y por qué se justifica la merma.
     weighing_method: "", technical_justification: "",
   });
+  // La tolerancia del lugar elegido. Sale del servidor, del mismo servicio
+  // que la APLICA al comparar: una copia acá sería mostrar un número
+  // distinto del que el sistema usa.
+  const tolDelLugar = srv.datos?.tolerancias?.[f.place] || null;
+
 
   // La diferencia, calculada mientras se escribe. Es el punto de la pantalla:
   // el número que decide el reclamo deja de restarse de cabeza.
@@ -183,22 +222,70 @@ function Pendiente({ d, obrando, correr }) {
         <div style={{ marginTop: 12, display: "grid", gap: 10 }}>
           <Field label="¿dónde se revisó?"
                  hint="Es lo que decide quién responde por un faltante.">
-            <select value={f.place} style={inputEstilo}
+            <select value={f.place} style={inputEstilo} data-lugar
                     onChange={e => setF({ ...f, place: e.target.value })}>
               <option value="">— elija el lugar —</option>
-              {Object.entries(ETIQUETA_LUGAR).map(([k, v]) => (
-                <option key={k} value={k}>{v}</option>
+              {/* El CONJUNTO sale del servidor; la etiqueta, de acá. Un lugar
+                  que el servidor agregue aparece aunque nadie le escriba
+                  etiqueta: sale con su código, que es feo pero existe. Antes no
+                  aparecía del todo. */}
+              {(srv.datos?.lugares || Object.keys(ETIQUETA_LUGAR)).map(k => (
+                <option key={k} value={k}>{ETIQUETA_LUGAR[k] || k}</option>
               ))}
             </select>
           </Field>
 
           {/* A quién le va a quedar la novedad, dicho ANTES de guardar. */}
-          {f.place && RESPONSABLE[f.place] && (
+          {f.place && (srv.datos?.responsable?.[f.place]
+                       || RESPONSABLE[f.place]) && (
             <div style={{ fontSize: 12.5, padding: "8px 11px", borderRadius: 7,
                           background: "var(--warn-bg)",
                           border: "1px solid var(--warn-bd)" }}>
               Si falta carga, la novedad va a sugerir que responde{" "}
-              <strong>{RESPONSABLE[f.place]}</strong>.
+              <strong>{RESPONSABLE[f.place]
+                       || srv.datos.responsable[f.place]}</strong>.
+            </div>
+          )}
+
+          {/* ─── GOS-514 · CONTRA QUÉ SE MIDE LA MERMA EN ESTE LUGAR ──────────
+              La respuesta del dueño a la P70, puesta donde se decide: al elegir
+              el lugar. Estar dentro del porcentaje no basta —en el puerto la
+              DIAN exige además báscula autorizada o calados y justificación
+              técnica—, y en el trayecto terrestre no hay porcentaje de ley.
+              Enterarse de eso después de firmar es enterarse tarde. */}
+          {f.place && tolDelLugar && (
+            <div data-tolerancia-del-lugar
+                 style={{ fontSize: 12.5, padding: "9px 11px", borderRadius: 7,
+                          background: "var(--info-bg)",
+                          border: "1px solid var(--info-bd)" }}>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap",
+                            alignItems: "center", marginBottom: 6 }}>
+                <strong>{tolDelLugar.nombre}</strong>
+                {tolDelLugar.pct != null
+                  ? <Chip tone="info" mono>tolerancia {tolDelLugar.pct} %</Chip>
+                  : tolDelLugar.pct_min != null
+                    ? <Chip tone="warn" mono>
+                        se pacta · uso normal {tolDelLugar.pct_min}–
+                        {tolDelLugar.pct_max} %
+                      </Chip>
+                    : <Chip tone="warn">sin tolerancia fijada</Chip>}
+              </div>
+              <p style={{ margin: 0 }}>{tolDelLugar.fundamento}</p>
+              {tolDelLugar.exige_soporte && (
+                <p style={{ margin: "6px 0 0" }}>
+                  <strong>Exige:</strong> {tolDelLugar.exige_soporte}
+                </p>
+              )}
+              {tolDelLugar.nota && (
+                <p style={{ margin: "6px 0 0", opacity: .85 }}>
+                  {tolDelLugar.nota}
+                </p>
+              )}
+              {!tolDelLugar.aplicable && tolDelLugar.por_que_no && (
+                <p style={{ margin: "6px 0 0" }}>
+                  <strong>No se aplica sola:</strong> {tolDelLugar.por_que_no}
+                </p>
+              )}
             </div>
           )}
 

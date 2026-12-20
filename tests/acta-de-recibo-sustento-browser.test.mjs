@@ -57,9 +57,37 @@ const PENDIENTE = {
   client_name: 'Comprador del Golfo', product: 'Urea granulada',
 };
 
+const LUGARES = ['TRANSPORTE', 'BODEGA_CLIENTE', 'PUERTO', 'BODEGA_PROPIA'];
+const RESPONSABLE = { TRANSPORTE: 'TRANSPORTADORA', BODEGA_CLIENTE: 'CLIENTE',
+                      PUERTO: null, BODEGA_PROPIA: null };
+
+// La respuesta del dueño a la P70, tal como el servicio la sirve: en el puerto
+// hay porcentaje de ley y exige soporte; en tierra NO hay porcentaje de ley.
+const TOLERANCIAS = {
+  PUERTO: { etapa: 'PUERTO_ADUANA', ok: true,
+    nombre: 'Descargue de buque y control aduanero', pct: 5,
+    pct_min: null, pct_max: null, aplicable: true, por_que_no: null,
+    fundamento: 'Decreto 1165 de 2019 y normas reglamentarias. Para mercancia ' +
+      'a granel la DIAN admite hasta el 5 % de diferencia de peso.',
+    exige_soporte: 'Pesaje en bascula portuaria autorizada o inspeccion de ' +
+      'calados (draft survey), y justificacion tecnica de la merma.',
+    nota: 'Estar dentro del 5 % no basta por si solo.' },
+  TRANSPORTE: { etapa: 'TERRESTRE', ok: true,
+    nombre: 'Trayecto terrestre', pct: null, pct_min: 0.2, pct_max: 0.5,
+    aplicable: false,
+    por_que_no: 'El Codigo de Comercio no fija un numero: se pacta en el ' +
+      'contrato de transporte o en la poliza.',
+    fundamento: 'Codigo de Comercio, articulos 1010 a 1035.',
+    exige_soporte: 'Tiquetes de bascula certificada en origen y destino.',
+    nota: null },
+  BODEGA_CLIENTE: null,
+  BODEGA_PROPIA: null,
+};
+
 // GOS-511 · `abrir` recibe el despacho para poder probar el caso SIN cantidad
 // declarada, que es donde la pantalla inventaba un sobrante.
-async function abrir({ pendiente = null, ancho = 1420, alto = 1100 } = {}) {
+async function abrir({ pendiente = null, ancho = 1420, alto = 1100,
+                       lugares = LUGARES } = {}) {
   // Sin sombrear el de afuera: una `const` del mismo nombre en el cuerpo deja
   // el valor por omisión en zona muerta temporal, que es un fallo que depende
   // del motor.
@@ -81,6 +109,13 @@ async function abrir({ pendiente = null, ancho = 1420, alto = 1100 } = {}) {
     if (p === '/access/my-modules') {
       return json({ ok: true, modules: [
         { code: 'control-tower', name: 'Torre de Control', icon: 'ti-radar' }] });
+    }
+    // GOS-514 · Los lugares, los responsables y la tolerancia de cada uno.
+    // `lugares` es parametrizable para poder probar que el CONJUNTO sale del
+    // servidor y no de la copia local de la pantalla.
+    if (p === '/receptions/lugares') {
+      return json({ ok: true, lugares, responsable: RESPONSABLE,
+                    tolerancias: TOLERANCIAS });
     }
     if (p === '/receptions/sin-acta') return json({ ok: true, despachos: [despacho] });
     if (p === '/receptions' && route.request().method() === 'POST') {
@@ -336,3 +371,73 @@ for (const ancho of [320, 390]) {
     } finally { await ctx.close(); }
   });
 }
+
+// ─── GOS-514 · CONTRA QUÉ SE MIDE LA MERMA, DICHO AL ELEGIR EL LUGAR ─────────
+//
+// `GET /receptions/lugares` existía y ninguna pantalla la llamaba. Servía tres
+// cosas: los lugares —que la pantalla llevaba escritos a mano—, quién responde
+// por un faltante —también duplicado— y la tolerancia de merma de cada lugar,
+// que no se mostraba en ninguna parte.
+//
+// Lo tercero es la respuesta del dueño a la P70 y es lo que decide si un acta
+// sirve de soporte: en el puerto la DIAN admite hasta el 5 % del Decreto 1165
+// PERO exige báscula autorizada o calados más justificación técnica; en el
+// trayecto terrestre no hay porcentaje de ley y se pacta. Enterarse de eso
+// después de firmar es enterarse tarde.
+async function abrirEnLugar(lugar, extra = {}) {
+  const r = await abrir(extra);
+  await r.page.locator('[data-lugar]').selectOption(lugar, { timeout: 15000 });
+  await r.page.waitForTimeout(400);
+  return r;
+}
+
+test('en PUERTO dice el 5 %, de dónde sale y qué exige', async () => {
+  const { page, ctx } = await abrirEnLugar('PUERTO');
+  try {
+    await page.locator('[data-tolerancia-del-lugar]').waitFor({ timeout: 10000 });
+    const t = await page.locator('[data-tolerancia-del-lugar]').innerText();
+
+    assert.ok(/5 %/.test(t), `no muestra el porcentaje: ${t.slice(0, 160)}`);
+    assert.ok(/Decreto 1165/.test(t), 'no dice de qué norma sale el 5 %');
+    assert.ok(/draft survey|calados/i.test(t),
+      'no dice qué soporte exige la DIAN para invocarlo');
+    assert.ok(/no basta/i.test(t),
+      'no advierte que estar dentro del 5 % no basta por sí solo');
+  } finally { await ctx.close(); }
+});
+
+test('en TRANSPORTE dice que NO hay porcentaje de ley', async () => {
+  // La diferencia entre las dos etapas es el punto: un rango de uso no es una
+  // tolerancia de norma, y presentarlos igual haría creer que el 0,2–0,5 % es
+  // exigible como el 5 %.
+  const { page, ctx } = await abrirEnLugar('TRANSPORTE');
+  try {
+    await page.locator('[data-tolerancia-del-lugar]').waitFor({ timeout: 10000 });
+    const t = await page.locator('[data-tolerancia-del-lugar]').innerText();
+
+    assert.ok(/se pacta/i.test(t), `no dice que se pacta: ${t.slice(0, 160)}`);
+    assert.ok(/0[.,]2/.test(t) && /0[.,]5/.test(t),
+      'no muestra el rango de uso normal');
+    assert.ok(/C[óo]digo de Comercio/i.test(t),
+      'no cita el Código de Comercio');
+    assert.ok(!/5 %(?!\s*no)/.test(t.replace(/0[.,][25] %/g, '')),
+      'muestra el 5 % del puerto en un trayecto terrestre');
+  } finally { await ctx.close(); }
+});
+
+test('el conjunto de lugares sale del SERVIDOR, no de la copia local',
+  async () => {
+    // Un lugar que el servidor agregue tiene que aparecer aunque la pantalla no
+    // tenga etiqueta para él: sale con su código, que es feo pero existe. Antes
+    // no aparecía del todo, que es el defecto que esto cierra.
+    const { page, ctx } = await abrir({
+      lugares: ['TRANSPORTE', 'PUERTO', 'ZONA_FRANCA'] });
+    try {
+      const valores = await page.locator('[data-lugar] option')
+        .evaluateAll((os) => os.map((o) => o.value));
+      assert.ok(valores.includes('ZONA_FRANCA'),
+        `no ofrece el lugar nuevo del servidor: ${valores.join(', ')}`);
+      assert.ok(!valores.includes('BODEGA_CLIENTE'),
+        'sigue ofreciendo un lugar que el servidor ya no sirve');
+    } finally { await ctx.close(); }
+  });
