@@ -726,6 +726,47 @@ db.exec(`
   );
 `);
 
+// ─── GOS-523 · LOS REGISTROS RECHAZADOS DEJAN RASTRO ────────────────────────
+//
+// EL CASO REAL QUE TRAE ESTA TABLA A EXISTIR
+//
+// El dueño buscó en GOS un cliente que se había registrado en el sitio el 21 de
+// noviembre —GLV-CL-2026-000007, PROIMEX— y no estaba. Lo descubrió UN MES
+// DESPUÉS, por casualidad, porque fue a buscarlo.
+//
+// La ruta de entrada exige un secreto de puente de 32 caracteres en una
+// cabecera. Sin secreto configurado, o con uno que no coincide, responde 401 y
+// descarta el registro ANTES de tocar la base. Eso está bien: es la puerta.
+//
+// Lo que estaba mal es que el rechazo NO QUEDABA EN NINGUNA PARTE. El sitio
+// cree que lo envió, GOS nunca lo recibió, y nadie se entera. Un formulario que
+// el cliente llenó —con su NIT, su representante, sus productos— desaparece sin
+// que exista una sola fila que diga que pasó.
+//
+// Es el mismo defecto de GOS-511 y GOS-513 en otro módulo: la ausencia de algo
+// presentada como si no hubiera pasado nada.
+//
+// QUÉ GUARDA, Y QUÉ NO
+//
+// NO guarda el cuerpo. En el momento del rechazo todavía no se ha leído ni
+// validado, y puede traer datos personales de alguien que ni siquiera es
+// cliente: almacenarlos sería crear un depósito de PII sin consentimiento,
+// alimentado por cualquiera que golpee la ruta.
+//
+// Guarda lo que permite DARSE CUENTA —cuándo, desde dónde y por qué se
+// rechazó—, que es lo único que faltaba para que el dueño no perdiera un mes.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS kyc_intake_rejections (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    rejected_at TEXT    NOT NULL DEFAULT (datetime('now')),
+    reason      TEXT    NOT NULL,
+    ip_address  TEXT,
+    user_agent  TEXT
+  );
+`);
+db.exec(`CREATE INDEX IF NOT EXISTS idx_kyc_rej_fecha
+         ON kyc_intake_rejections(rejected_at)`);
+
 // ─── Client Documents table (GOS-04) ─────────────────────────────────────────
 db.exec(`
   CREATE TABLE IF NOT EXISTS client_documents (
@@ -2325,8 +2366,17 @@ for (const [tabla, llave] of [
              ON ${tabla}(${llave})`);
   } catch (e) {
     // Una siembra que no se puede desduplicar no debe impedir que el servidor
-    // arranque: se queda como estaba y se nota en el arranque siguiente.
-    console.warn(`[siembra] no se pudo hacer única ${tabla}: ${e.message}`);
+    // arranque: se queda como estaba y se arregla en el arranque siguiente.
+    //
+    // «No existe la tabla» NO se avisa, y no es por comodidad: dos de las tres
+    // se crean MÁS ABAJO en este mismo archivo, así que en el PRIMER arranque
+    // todavía no están. Ahí no hay nada que desduplicar —la tabla nace vacía— y
+    // desde el segundo arranque el índice se crea antes de que la siembra
+    // vuelva a insertar. Avisarlo sería alarmar por lo que funciona, y un aviso
+    // que sale siempre se aprende a ignorar.
+    if (!/no such table/i.test(e.message)) {
+      console.warn(`[siembra] no se pudo hacer única ${tabla}: ${e.message}`);
+    }
   }
 }
 
