@@ -32,6 +32,7 @@
 //      no se sumó al lado. Dos formularios para lo mismo es la redundancia que
 //      el dueño prohibió, y el viejo era el que no pedía moneda.
 //
+//   (escritorio 1440 y móvil 390/320: sin desborde, sin capas ni modales)
 //   DIST=<build> CHROME_PATH=/opt/pw-browsers/chromium PLAYWRIGHT_CORE=playwright \
 //     node --test tests/bodegas-con-su-moneda-browser.test.mjs
 import { test, after } from 'node:test';
@@ -93,8 +94,9 @@ const UBICACIONES = [
   { id: 72, warehouse_id: 10, code: 'SILO-A',  name: null, active: 1 },
 ];
 
-async function abrir({ bodegas = BODEGAS } = {}) {
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+async function abrir({ bodegas = BODEGAS, ancho = 1440, alto = 1000 } = {}) {
+  const ctx = await browser.newContext({ viewport: { width: ancho, height: alto },
+    isMobile: ancho < 600, hasTouch: ancho < 600 });
   const errores = [];
   const enviados = [];
 
@@ -227,6 +229,9 @@ test('las ubicaciones se ven y se agregan contra su bodega', async () => {
 
     await page.locator('[data-ubicacion-codigo]').fill('BAHIA-2');
     await page.locator('[data-agregar-ubicacion]').click();
+    for (let i = 0; i < 50 && !enviados.some((x) => /locations$/.test(x.p)); i++) {
+      await page.waitForTimeout(100);
+    }
 
     const post = enviados.find((x) => x.m === 'POST' && /locations$/.test(x.p));
     assert.ok(post, `no se envió la ubicación: ${JSON.stringify(enviados)}`);
@@ -277,3 +282,117 @@ test('sin bodegas lo dice, en vez de quedarse en blanco', async () => {
     assert.deepEqual(errores, [], `errores: ${errores.join(' | ')}`);
   } finally { await ctx.close(); }
 });
+
+// ─── Escritorio y móvil: nada desborda ni se sale del viewport ──────────────
+//
+// Las rejillas de 2 y 3 columnas fijas empujaban campos y botones fuera de la
+// pantalla a 320 px. Se mide en el navegador, con la bodega SIN moneda y una
+// ficha de ubicaciones abierta para que los tres formularios existan a la vez.
+async function medir(page) {
+  return page.evaluate(() => {
+    const de = document.documentElement, main = document.querySelector('main');
+    const vw = de.clientWidth;
+    const fuera = [];
+    const sel = '[data-bodega-codigo],[data-bodega-nombre],[data-bodega-pais],' +
+      '[data-bodega-moneda],[data-bodega-direccion],[data-crear-bodega],' +
+      '[data-declarar-moneda],[data-ubicacion-codigo],[data-ubicacion-nombre],' +
+      '[data-agregar-ubicacion]';
+    const visibles = [];
+    for (const el of document.querySelectorAll(sel)) {
+      const r = el.getBoundingClientRect();
+      const ancla = [...el.attributes].find((a) => a.name.startsWith('data-')).name;
+      visibles.push(ancla);
+      if (r.width < 20 || r.height < 15 || r.left < -0.5 || r.right > vw + 0.5) {
+        fuera.push(`${ancla}: left=${r.left.toFixed(0)} right=${r.right.toFixed(0)} vw=${vw}`);
+      }
+    }
+    // Capas: nada fijo/absoluto que cubra la pantalla, ni bloqueo de scroll.
+    const capas = [];
+    for (const el of document.querySelectorAll('body *')) {
+      const cs = getComputedStyle(el);
+      if (cs.position !== 'fixed' && cs.position !== 'absolute') continue;
+      const r = el.getBoundingClientRect();
+      if (r.width >= innerWidth * 0.95 && r.height >= innerHeight * 0.95 &&
+          cs.display !== 'none' && cs.visibility !== 'hidden') {
+        capas.push(el.tagName + '.' + el.className);
+      }
+    }
+    return {
+      vw, docScroll: de.scrollWidth - de.clientWidth,
+      bodyScroll: document.body.scrollWidth - de.clientWidth,
+      mainScroll: main ? main.scrollWidth - main.clientWidth : 0,
+      hayMain: !!main, fuera, visibles, capas,
+      dialogos: document.querySelectorAll('dialog[open],[role="dialog"],[aria-modal="true"],.modal,.backdrop').length,
+      bloqueo: [de, document.body].map((e) => getComputedStyle(e).overflow)
+        .filter((o) => o === 'hidden').length,
+    };
+  });
+}
+
+for (const [nombre, ancho, alto] of [
+  ['escritorio 1440', 1440, 1000], ['móvil 390', 390, 844], ['móvil 320', 320, 640],
+]) {
+  test(`${nombre}: los tres formularios caben, se ven y se pueden accionar`,
+    async () => {
+      const { page, ctx, errores, enviados } = await abrir({ ancho, alto });
+      try {
+        await page.locator('[data-abrir-bodega="BG-PTO"]').click({ timeout: 10000 });
+        await page.locator('[data-agregar-ubicacion]').waitFor({ timeout: 10000 });
+        await page.locator('[data-declarar-moneda="BG-MIA"]').waitFor({ timeout: 10000 });
+
+        const m = await medir(page);
+        assert.ok(m.hayMain, 'no existe <main>');
+        assert.equal(m.docScroll, 0, `documentElement desplaza ${m.docScroll}px en horizontal`);
+        assert.equal(m.bodyScroll, 0, `body desplaza ${m.bodyScroll}px en horizontal`);
+        assert.equal(m.mainScroll, 0, `main desplaza ${m.mainScroll}px en horizontal`);
+        assert.deepEqual(m.fuera, [], `controles fuera del viewport o sin tamaño: ${m.fuera.join(' | ')}`);
+        assert.ok(m.visibles.length >= 10,
+          `faltan controles (${m.visibles.length}/10): ${m.visibles.join(',')}`);
+        assert.deepEqual(m.capas, [], `capa de pantalla completa: ${m.capas.join(',')}`);
+        assert.equal(m.dialogos, 0, 'se creó un modal o dialog');
+        assert.equal(m.bloqueo, 0, 'se bloqueó el scroll (overflow:hidden en html/body)');
+
+        // Accionables: cada control se desplaza hasta verse y recibe el clic/escritura
+        // en su centro (Playwright falla si otro elemento lo tapa).
+        const envio = async (m, re) => {
+          for (let i = 0; i < 50 && !enviados.some((x) => x.m === m && re.test(x.p)); i++) {
+            await page.waitForTimeout(100);
+          }
+        };
+        // Tras cada acción la lista se recarga: se espera cada envío y se
+        // vuelve a esperar el control siguiente antes de usarlo.
+        const tarjeta = page.locator('[data-bodega-codigo]');
+        await tarjeta.scrollIntoViewIfNeeded();
+        await tarjeta.fill('BG-RESP');
+        await page.locator('[data-bodega-nombre]').fill('Bodega responsiva');
+        await page.locator('[data-bodega-moneda]').selectOption('ZZK');
+        await page.locator('[data-crear-bodega]').click({ timeout: 5000 });
+        await envio('POST', /^\/procurement\/warehouses$/);
+
+        const decl = page.locator('[data-declarar-moneda="BG-MIA"]');
+        await decl.waitFor({ timeout: 10000 });
+        await decl.selectOption('USD');
+        await page.locator('[data-bodega="BG-MIA"]').getByRole('button', { name: /^Declarar$/ })
+          .click({ timeout: 5000 });
+        await envio('PATCH', /currency$/);
+
+        const cod = page.locator('[data-ubicacion-codigo]');
+        await cod.waitFor({ timeout: 10000 });
+        await cod.fill('BAHIA-9');
+        await page.locator('[data-agregar-ubicacion]').click({ timeout: 5000 });
+        await envio('POST', /locations$/);
+
+        const tipos = enviados.map((x) => `${x.m} ${x.p}`);
+        assert.ok(tipos.includes('POST /procurement/warehouses'), `sin alta: ${tipos}`);
+        assert.ok(tipos.includes('PATCH /procurement/warehouses/11/currency'), `sin PATCH: ${tipos}`);
+        assert.ok(tipos.includes('POST /procurement/warehouses/10/locations'), `sin ubicación: ${tipos}`);
+
+        const despues = await medir(page);
+        assert.equal(despues.docScroll, 0, 'desborda tras accionar');
+        assert.equal(despues.mainScroll, 0, 'main desborda tras accionar');
+        assert.deepEqual(despues.capas, [], 'apareció una capa tras accionar');
+        assert.equal(despues.dialogos, 0, 'apareció un dialog tras accionar');
+        assert.deepEqual(errores, [], `errores: ${errores.join(' | ')}`);
+      } finally { await ctx.close(); }
+    });
+}

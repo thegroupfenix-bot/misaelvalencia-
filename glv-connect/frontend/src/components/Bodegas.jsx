@@ -49,6 +49,19 @@ import { useDatos } from "./ui/Panel.jsx";
 import { useAccion, inputEstilo } from "./ui/Acciones.jsx";
 import { apiFetch } from "../api.js";
 
+// Rejilla responsiva: las columnas se reparten solas y se apilan cuando no
+// caben. `min(100%, X)` evita que una columna mínima mayor que el contenedor
+// (320 px) empuje los controles fuera del viewport. Reemplaza a las rejillas
+// fijas de 2 y 3 columnas, que a 320 px desbordaban.
+const rejilla = (min) => ({
+  display: "grid",
+  gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, ${min}px), 1fr))`,
+  gap: 10, alignItems: "end", minWidth: 0,
+});
+// Los controles ocupan su celda, nunca más: sin esto un <select> con una
+// opción larga fija el ancho mínimo de la columna.
+const campo = { ...inputEstilo, width: "100%", minWidth: 0, boxSizing: "border-box" };
+
 // ─── Ubicaciones de UNA bodega ──────────────────────────────────────────────
 //
 // Componente aparte para que su carga no bloquee la lista: abrir una ficha no
@@ -103,16 +116,15 @@ function Ubicaciones({ bodegaId, puedeGestionar = true, onHecho }) {
             "Ubicación agregada.");
           form.reset();
         }}
-        style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto",
-                 gap: 8, alignItems: "end" }}
+        style={rejilla(150)}
       >
         <Field label="Código">
           <input required name="code" placeholder="PATIO-1"
-                 data-ubicacion-codigo style={inputEstilo} />
+                 data-ubicacion-codigo style={campo} />
         </Field>
         <Field label="Nombre (opcional)">
           <input name="name" placeholder="Patio de graneles"
-                 data-ubicacion-nombre style={inputEstilo} />
+                 data-ubicacion-nombre style={campo} />
         </Field>
         <Btn type="submit" disabled={obrando} data-agregar-ubicacion>
           Agregar
@@ -179,24 +191,24 @@ export default function Bodegas({ puedeGestionar = true }) {
           }}
           style={{ display: "grid", gap: 10, marginTop: 10 }}
         >
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: 10 }}>
+          <div style={rejilla(150)}>
             <Field label="Código">
               <input required name="code" placeholder="BOD-PTO-01"
-                     data-bodega-codigo style={inputEstilo} />
+                     data-bodega-codigo style={campo} />
             </Field>
             <Field label="Nombre">
               <input required name="name" placeholder="Bodega puerto Barranquilla"
-                     data-bodega-nombre style={inputEstilo} />
+                     data-bodega-nombre style={campo} />
             </Field>
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+          <div style={rejilla(150)}>
             <Field label="País">
               <input name="country" defaultValue="CO"
-                     data-bodega-pais style={inputEstilo} />
+                     data-bodega-pais style={campo} />
             </Field>
             <Field label="Moneda del inventario">
               <select name="currency" defaultValue={monedaPorOmision}
-                      data-bodega-moneda style={inputEstilo}>
+                      data-bodega-moneda style={campo}>
                 <option value="">Sin declarar</option>
                 {codigosMoneda.map((c) => (
                   <option key={c} value={c}>
@@ -207,7 +219,7 @@ export default function Bodegas({ puedeGestionar = true }) {
             </Field>
           </div>
           <Field label="Dirección (opcional)">
-            <input name="address" data-bodega-direccion style={inputEstilo} />
+            <input name="address" data-bodega-direccion style={campo} />
           </Field>
           <div>
             <Btn type="submit" variant="primary" disabled={obrando}
@@ -273,12 +285,11 @@ export default function Bodegas({ puedeGestionar = true }) {
                         "Moneda declarada. Los movimientos ya registrados se " +
                         "quedan sin moneda: no se reescriben.");
                     }}
-                    style={{ display: "flex", gap: 8, alignItems: "end",
-                             marginTop: 8 }}
+                    style={{ ...rejilla(150), marginTop: 8 }}
                   >
                     <Field label="Declarar la moneda del inventario">
                       <select required name="currency" defaultValue=""
-                              data-declarar-moneda={b.code} style={inputEstilo}>
+                              data-declarar-moneda={b.code} style={campo}>
                         <option value="" disabled>Elija una</option>
                         {codigosMoneda.map((c) => (
                           <option key={c} value={c}>
