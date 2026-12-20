@@ -1560,8 +1560,8 @@ function useFechaDeAsiento() {
   const fechasRef = useRef(fechas);
   fechasRef.current = fechas;
 
-  // Todas las llamadas siguen escribiéndose `<fechaAsiento.Celda fila={x} />`:
-  // la corrección no toca ninguno de los cinco sitios que ya lo usan.
+  // La corrección no toca ninguno de los cinco sitios que ya usan la pieza:
+  // siguen escribiéndose exactamente igual que antes.
   const Celda = useCallback(({ fila }) => !pide(fila) ? null : (
     <CeldaFechaDeAsiento
       fila={fila}
