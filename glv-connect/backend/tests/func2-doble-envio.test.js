@@ -363,11 +363,11 @@ describe("volver atrás y reenviar el mismo formulario", () => {
       // no sobreescribe un despacho ajeno.
       const a = await call("POST", "/control-tower/dispatches", { token: ADMIN.token, body: {
         dispatch_code: "DSP-PEGADO-1", carrier_name: "T", vehicle_plate: "DBL789",
-        origin: "A", destination: "B" }});
+        origin: "A", destination: "B", planned_kg: 1000 }});
       assert.equal(a.status, 200, JSON.stringify(a.body));
       const b = await call("POST", "/control-tower/dispatches", { token: ADMIN.token, body: {
         dispatch_code: "DSP-PEGADO-1", carrier_name: "T", vehicle_plate: "DBL790",
-        origin: "A", destination: "B" }});
+        origin: "A", destination: "B", planned_kg: 1000 }});
       assert.equal(b.status, 400, JSON.stringify(b.body));
       assert.equal(b.body.error, "CODIGO_EN_USO");
     });

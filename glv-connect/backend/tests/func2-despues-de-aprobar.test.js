@@ -553,7 +553,8 @@ describe("la bitácora de auditoría registra de verdad", () => {
     const casos = [];
 
     const d = await call("POST", "/control-tower/dispatches", { token: ADMIN.token, body: {
-      carrier_name: "T", vehicle_plate: "APR500", origin: "A", destination: "B" }});
+      carrier_name: "T", vehicle_plate: "APR500", origin: "A", destination: "B",
+      planned_kg: 1000 }});
     assert.equal(d.status, 200, JSON.stringify(d.body));
     casos.push(["CT_DESPACHO_CREADO", d.body.id]);
 

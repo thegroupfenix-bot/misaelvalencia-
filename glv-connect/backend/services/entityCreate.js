@@ -131,6 +131,10 @@ const { numeroAmbiguo } = require("../utils/cifras");
 // managementCore no importan este archivo.
 const listas = require("../utils/listas");
 const CT = require("./controlTower");
+// GOS-519 · La facultad para despachar sin cantidad, del mismo motor que
+// usan los excesos de contrato: una segunda forma de preguntar «¿puede?» es
+// cómo se abre una puerta sin que nadie la vigile.
+const authority = require("./authority");
 const MG = require("./managementCore");
 
 // Un número que debe ser positivo. Devuelve el error, no el valor, para que
@@ -269,6 +273,69 @@ function createDispatch(b = {}, userId = null) {
                      "que llegó, que es para lo que se cuenta." };
   }
 
+  // ─── GOS-519 · LA CANTIDAD ES OBLIGATORIA PARA SALIR ──────────────────────
+  //
+  // Respuesta del dueño a la P76: «el despacho debe agregarse para salir, pero
+  // debemos tener contingencias; algo de última hora podrá agregarse si es
+  // autorizado y se agrega la autorización soporte».
+  //
+  // LA ASIMETRÍA QUE ESTO CORRIGE
+  //
+  // La carga CONTADA ya exigía su número —el bloque de arriba, desde GOS-59— y
+  // la carga por PESO no exigía nada. El mismo despacho, medido de otra forma,
+  // tenía dos exigencias distintas sin que nadie lo hubiera decidido.
+  //
+  // Y sin cantidad no hay control de merma: el acta compara contra ella, y sin
+  // base el 5 % del Decreto 1165 no se puede invocar porque se mide contra el
+  // documento de transporte. GOS-511 hizo que el acta DIJERA que no comparó;
+  // esto evita que llegue a esa situación.
+  //
+  // LA CONTINGENCIA, Y POR QUÉ NO ES UNA CASILLA
+  //
+  // Se exige facultad —la misma lista y el mismo mecanismo que GOS-505 usa para
+  // los excesos de contrato, no una inventada acá— y motivo escrito. Se guarda
+  // CUÁL facultad valió y CUÁNDO: una persona puede perderla mañana, y el
+  // despacho tiene que seguir diciendo con cuál salió.
+  //
+  // El alcance es `control-tower`, no `spa`: quien autoriza un despacho de
+  // patio no es necesariamente quien autoriza un exceso de contrato, y darle
+  // uno por el otro sería ampliar una facultad sin que nadie lo decidiera.
+  let contingencia = null;
+  if (medida.value === "PESO" && !(Number(b.planned_kg) > 0)) {
+    const motivo = String(b.sin_cantidad_motivo ?? "").trim();
+    if (motivo.length < 10) {
+      return { ok: false, error: "CANTIDAD_REQUERIDA",
+               detail: "Un despacho necesita la cantidad planeada para salir: " +
+                       "es contra lo que el acta compara lo recibido, y sin " +
+                       "ella no hay tolerancia de merma que invocar —se mide " +
+                       "contra el documento de transporte—.\n\n" +
+                       "Si es un caso de última hora, puede salir sin ella con " +
+                       "AUTORIZACIÓN: escriba el motivo en " +
+                       "`sin_cantidad_motivo`, con algo más que una palabra, y " +
+                       "hágalo con una cuenta que tenga la facultad." };
+    }
+    let facultad = null;
+    for (const f of ["COORDINADOR", "JEFE_AREA", "AUTORIZA_EXCEPCION", "DIRECCION"]) {
+      if (authority.canAuthorize({ userId, authorityCode: f,
+                                   scope: "control-tower" }).ok) {
+        facultad = f;
+        break;
+      }
+    }
+    if (!facultad) {
+      return { ok: false, error: "SIN_FACULTAD_PARA_DESPACHAR_SIN_CANTIDAD",
+               facultades: ["COORDINADOR", "JEFE_AREA", "AUTORIZA_EXCEPCION", "DIRECCION"],
+               alcance_requerido: "control-tower",
+               detail: "Despachar sin cantidad planeada es una excepción y " +
+                       "necesita una de estas facultades concedidas SOBRE la " +
+                       "torre de control: coordinador, jefe de área, autorizado " +
+                       "para excepciones o dirección. El motivo está escrito; " +
+                       "lo que falta es quién responde por la excepción." };
+    }
+    contingencia = { por: userId ?? null, facultad, motivo,
+                     en: new Date().toISOString() };
+  }
+
   const info = insertar("ct_dispatches", {
     dispatch_code: code, carrier_name: b.carrier_name, carrier_id: b.carrier_id,
     vehicle_plate: b.vehicle_plate, trailer_plate: b.trailer_plate,
@@ -278,6 +345,12 @@ function createDispatch(b = {}, userId = null) {
     cargo_measure: medida.value, planned_units: b.planned_units ?? null,
     cargo_unit_name: b.cargo_unit_name ?? null,
     planned_kg: b.planned_kg, freight_value: b.freight_value,
+    // GOS-519 · La autorización soporte, si el despacho salió sin cantidad.
+    // Nula cuando salió con ella, que es el caso normal.
+    sin_cantidad_por: contingencia?.por ?? null,
+    sin_cantidad_facultad: contingencia?.facultad ?? null,
+    sin_cantidad_motivo: contingencia?.motivo ?? null,
+    sin_cantidad_en: contingencia?.en ?? null,
     freight_currency: b.freight_currency || "COP",
     sicetac_minimum: b.sicetac_minimum, operation_id: b.operation_id,
     created_by: userId,

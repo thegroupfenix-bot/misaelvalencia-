@@ -340,6 +340,24 @@ module.exports = function controlTowerSchema(db, safeAlter) {
   // agrega la columna nueva.
   safeAlter("ALTER TABLE ct_rndc_queue ADD COLUMN document_kind TEXT");
 
+  // ─── GOS-519 · LA CONTINGENCIA DE UN DESPACHO SIN CANTIDAD ────────────────
+  //
+  // Respuesta del dueño a la P76: «el despacho debe agregarse para salir, pero
+  // debemos tener contingencias; algo de última hora podrá agregarse si es
+  // autorizado y se agrega la autorización soporte».
+  //
+  // O sea: la cantidad es obligatoria, y la excepción EXISTE pero deja rastro.
+  // Por eso son tres columnas y no una bandera: quién autorizó, con qué
+  // facultad y por qué. Una excepción que solo dice «autorizada» no se puede
+  // defender seis meses después ante un reclamo, que es justo cuando se mira.
+  //
+  // `en` guarda CUÁNDO, porque la facultad puede retirarse mañana y el despacho
+  // tiene que seguir diciendo con cuál se autorizó entonces.
+  safeAlter("ALTER TABLE ct_dispatches ADD COLUMN sin_cantidad_por INTEGER");
+  safeAlter("ALTER TABLE ct_dispatches ADD COLUMN sin_cantidad_facultad TEXT");
+  safeAlter("ALTER TABLE ct_dispatches ADD COLUMN sin_cantidad_motivo TEXT");
+  safeAlter("ALTER TABLE ct_dispatches ADD COLUMN sin_cantidad_en TEXT");
+
   // GOS-59 · La medida de la carga y el faltante contado.
   safeAlter("ALTER TABLE ct_dispatches ADD COLUMN cargo_measure TEXT NOT NULL DEFAULT 'PESO'");
   safeAlter("ALTER TABLE ct_dispatches ADD COLUMN planned_units INTEGER");
