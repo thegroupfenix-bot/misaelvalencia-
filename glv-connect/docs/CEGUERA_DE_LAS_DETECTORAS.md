@@ -1115,3 +1115,52 @@ un plan, hay que buscar X **por su nombre como entidad** —tabla, función,
 componente—, y no solo como columna de las tablas que uno ya tenía abiertas. Un
 documento es más duradero que un commit: el commit lo lee quien revisa, el
 documento lo lee quien construye seis meses después.
+
+## 34 · Un barrido por texto literal mide texto, no cobertura
+
+Barrí las 774 rutas del backend contra todo el frontend buscando extremos sin
+pantalla. De las 11 candidatas de lectura, **seis eran error mío**.
+
+### Las dos formas de equivocarse, y las dos las cometí
+
+**La ruta armada con plantilla.** `compras.csv` y `ventas.csv` salieron como
+huérfanas. `ExtractoContable.jsx` las descarga desde hace tiempo, pero escribe
+la ruta así:
+
+    descargarArchivo(`/extracto-contable/${cual}.csv?${periodo}`, …)
+
+La cadena `compras.csv` no existe en el frontend. La capacidad sí.
+
+**La ruta buscada por el nombre que uno supone.** Reporté
+`POST /clients/catalog/countries` como huérfana habiendo buscado
+`"/clients/paises"`, que me inventé. Tiene TRES consumidores.
+
+### Por qué esto es peor que no barrer
+
+Porque un barrido produce una LISTA, y una lista se lee como un hallazgo. Se la
+pasé al dueño dos veces como «extremos huérfanos», y lo que le estaba pasando
+era el resultado de mi regex, no del sistema.
+
+Un barrido así sirve para **generar candidatos**, nunca para concluir. Cada
+candidato se abre antes de nombrarlo, y se busca por la ruta COMPLETA que el
+backend declara —no por el último segmento, no por una ruta reconstruida de
+memoria— y además por su forma dinámica: `${…}` justo donde iría la parte que
+varía.
+
+### El balance honesto del barrido
+
+Igual sirvió: de las cinco reales salió GOS-514, que destapó que la tolerancia
+de merma del Decreto 1165 no se mostraba en ninguna parte. Pero la proporción
+—seis errores por cinco hallazgos— dice lo que vale el método sin verificación:
+poco más que una lista de sospechas.
+
+### Y una que se decidió NO construir
+
+`operation-terms/:code/condiciones-de-anticipo` está realmente sin pantalla,
+pero la de condiciones comerciales **ya muestra** los dos porcentajes de
+anticipo como campos editables. El endpoint solo resuelve cuál aplica.
+Construirle una tarjeta sería volver a mostrar lo que ya está en el formulario.
+
+**Un extremo sin pantalla no es por sí mismo un defecto.** Lo es cuando el dato
+que sirve no está en ninguna otra parte. Tratar la lista como una cola de
+trabajo es cómo se agregan pantallas que nadie pidió.

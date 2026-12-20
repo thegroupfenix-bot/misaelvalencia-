@@ -64,6 +64,51 @@ sirve, pero la medición que lo justificó estaba equivocada en los cuatro casos
 
 ---
 
+## 0a · EL BARRIDO DE EXTREMOS SIN PANTALLA, y lo que enseñó
+
+Se barrieron las **774 rutas** del backend contra todo el frontend: 395 de
+escritura y 379 de lectura.
+
+**De escritura: 5 sin pantalla**, y las cinco de cara al exterior (dos formularios
+de postulación y los tres pasos del alta propia con código al correo).
+
+**De lectura: 11 candidatas, y al verificarlas una por una quedaron 5.** Las
+otras seis eran error de medición mío:
+
+  · `compras.csv` y `ventas.csv` SÍ tienen pantalla. `ExtractoContable.jsx`
+    las descarga, pero arma la ruta con plantilla —`${cual}.csv`—, así que un
+    barrido por texto literal no la ve. **Se las reporté al dueño como
+    huérfanas y era falso.**
+  · `clients/catalog/countries` tiene TRES consumidores: `Ganaderia.jsx` tiene
+    su pantalla para cargar países. También se la reporté como huérfana.
+
+**Las cinco reales:** `livestock/route-requirements`,
+`operation-terms/:code/condiciones-de-anticipo`,
+`procurement/tolerancias-merma` (mía, y ya sin uso: su dato llega por
+`/receptions/lugares`), y cuatro de diagnóstico de medios más
+`auth/migration-status`, que no son para la interfaz.
+
+### De las cinco, una se decidió NO construir
+
+`condiciones-de-anticipo` resuelve cuál de los dos porcentajes de anticipo
+aplica según haya o no conocimiento de embarque. Pero la pantalla de condiciones
+comerciales **ya muestra los dos** (`advance_pct` y `advance_pct_with_bl`) como
+campos editables. Una tarjeta que vuelva a mostrar lo que ya está en el
+formulario es la redundancia que el dueño prohibió, así que no se hizo.
+
+### La lección de método, que es lo que vale del barrido
+
+**Un barrido por texto literal mide texto, no cobertura.** Una ruta armada con
+plantilla sale como huérfana aunque tenga tres consumidores, y una capacidad
+buscada por el nombre que uno supone sale como inexistente aunque exista.
+
+Nueve veces en esta jornada se dio por ausente algo que existía. Las nueve se
+encontraron midiendo antes de tocar, y una de ellas habría «corregido» siete
+pantallas sanas. El orden —medir, después tocar— es lo único que las separó de
+ser daño en vez de ruido.
+
+---
+
 ## 0b · Lo cerrado el 20 de diciembre
 
 ### La bodega se crea con su moneda (GOS-510, `6f8c3fc`)
