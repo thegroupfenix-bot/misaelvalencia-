@@ -83,7 +83,6 @@ const SIN_LLAMADOR = [
   "createWarehouseMovement",
   "deleteClientNote",
   "deleteMedia",
-  "getCatalogCountries",
   "getCatalogDocCategories",
   "getCatalogDocTypes",
   "getCatalogEntityTypes",

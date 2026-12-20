@@ -151,9 +151,25 @@ test("todo panel que contabiliza usa la pieza compartida de la fecha", () => {
   // que importa: que NINGÚN sitio que contabilice mande la fecha por su cuenta.
   // Se comprueba contando los `apiFetch` de contabilizar y exigiendo que todos
   // pasen por `fechaAsiento.cuerpo(`.
-  const src = fs.readFileSync(
+  // ─── GOS-516 · SIN COMENTARIOS, Y NO ES COSMÉTICO ─────────────────────────
+  //
+  // Esta prueba cuenta patrones en el fuente. Leyéndolo crudo, un COMENTARIO
+  // que mencione `fechaAsiento.Celda` cuenta como un uso real.
+  //
+  // Eso falla en las dos direcciones. Me rompió la prueba cuando escribí el
+  // patrón dentro de un comentario explicativo —molesto pero visible—. La
+  // dirección peligrosa es la otra: un comentario puede SATISFACER la cuenta
+  // sin que el aviso exista en pantalla, y entonces la prueba queda verde
+  // defendiendo algo que no está.
+  //
+  // Quitar los comentarios antes de contar cierra las dos.
+  const crudo = fs.readFileSync(
     path.join(__dirname, "..", "..", "frontend", "src", "components", "Contabilidad.jsx"),
     "utf8");
+  const src = crudo
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/^\s*\/\/.*$/gm, "")
+    .replace(/\{\/\*[\s\S]*?\*\/\}/g, "");
 
   assert.ok(/function useFechaDeAsiento\(\)/.test(src),
     "desapareció la pieza compartida de la fecha de asiento");

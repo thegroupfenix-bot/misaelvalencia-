@@ -1726,7 +1726,16 @@ function OperationsView({ user, setView, showNotif }) {
     CANCELLED: { bg: "#fee2e2", text: "#991b1b" },
   };
 
-  const KanbanBoard = () => (
+  // GOS-516 · Era `const KanbanBoard = () => (...)`, un COMPONENTE declarado
+  // dentro del render. En cada dibujo era una función nueva, así que React
+  // desmontaba el tablero entero y montaba otro: se perdía el desplazamiento
+  // horizontal de las columnas y se volvía a pintar todo sin necesidad.
+  //
+  // No recibe propiedades y se usa una sola vez, así que no tiene por qué ser
+  // un componente. Siendo un ELEMENTO —`const kanbanBoard = (<div>…</div>)`—
+  // React lo reconcilia como cualquier otro hijo y el problema desaparece de
+  // raíz, sin envoltorios ni memorización.
+  const kanbanBoard = (
     <div style={{ display: "flex", flexDirection: "row", overflowX: "auto", gap: 12, paddingBottom: 16, alignItems: "flex-start" }}>
       {STATUSES.map(status => {
         const sc = STATUS_COLORS[status] || { bg: "#f3f4f6", text: "#374151" };
@@ -1796,7 +1805,7 @@ function OperationsView({ user, setView, showNotif }) {
           </button>
         </div>
       ) : viewMode === "kanban" ? (
-        <KanbanBoard />
+        {kanbanBoard}
       ) : (
         <div style={{ background: "var(--color-background-primary)", border: "0.5px solid var(--color-border-tertiary)", borderRadius: 12, overflow: "hidden" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>

@@ -16,7 +16,7 @@
 // El servidor lo prohíbe —se reversa— y ofrecer lo que va a ser rechazado
 // enseña que los botones mienten.
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useRef, useCallback } from "react";
 import { apiFetch } from "../api.js";
 import { Card, Btn, Chip, Field, Empty, Fallo, Table } from "./ui/Kit.jsx";
 import { PanelShell, useDatos, Cifras, Lista } from "./ui/Panel.jsx";
@@ -1515,6 +1515,33 @@ function Reglas() {
 // LO QUE NO HACE: elegir la fecha. Poner hoy por omisión movería la venta de
 // mes sin que nadie lo decidiera, y el mes de un ingreso no es un detalle de
 // presentación. Sin fecha, el botón no se habilita.
+// ─── GOS-516 · LA MISMA PÉRDIDA DE FOCO, EN CONTABILIDAD ────────────────────
+//
+// `Celda` se declaraba DENTRO del hook. Un hook se vuelve a ejecutar en cada
+// dibujo del componente que lo usa, así que `Celda` era una función nueva cada
+// vez: React veía otro tipo de componente en esa posición, DESMONTABA el
+// subárbol y montaba uno nuevo.
+//
+// Acá lo que se remonta es un `<input type="date">`. El efecto es el mismo que
+// en el formulario de cotizaciones —se escribe un carácter y hay que volver a
+// hacer clic—, y además cierra de golpe el calendario del navegador a medio
+// elegir, que es peor de usar que un campo de texto.
+//
+// Sacado al ámbito del módulo, su identidad ya no cambia.
+function CeldaFechaDeAsiento({ fila, valor, onCambio }) {
+  return (
+    <div style={{ marginTop: 6 }}>
+      <div style={{ fontSize: 12, color: "#92400e", marginBottom: 4 }}>
+        su mes ({String(fila.issue_date || fila.doc_date || fila.value_date || "")
+                  .slice(0, 7)}) está cerrado — elija la fecha del asiento
+      </div>
+      <input type="date" style={{ ...inp, maxWidth: 160 }}
+        value={valor}
+        onChange={e => onCambio(e.target.value)} />
+    </div>
+  );
+}
+
 function useFechaDeAsiento() {
   const [fechas, setFechas] = useState({});
   const pide   = (f) => !!f?.periodo_cerrado;
@@ -1522,17 +1549,25 @@ function useFechaDeAsiento() {
   const cuerpo = (f, extra = {}) =>
     pide(f) ? { ...extra, voucher_date: fechas[f.id] } : extra;
 
-  const Celda = ({ fila }) => !pide(fila) ? null : (
-    <div style={{ marginTop: 6 }}>
-      <div style={{ fontSize: 12, color: "#92400e", marginBottom: 4 }}>
-        su mes ({String(fila.issue_date || fila.doc_date || fila.value_date || "")
-                  .slice(0, 7)}) está cerrado — elija la fecha del asiento
-      </div>
-      <input type="date" style={{ ...inp, maxWidth: 160 }}
-        value={fechas[fila.id] || ""}
-        onChange={e => setFechas(v => ({ ...v, [fila.id]: e.target.value }))} />
-    </div>
-  );
+  // Las fechas frescas viajan por referencia, no por cierre. Es lo que permite
+  // que el envoltorio tenga identidad ESTABLE —`useCallback` con lista vacía—
+  // sin quedarse leyendo un valor viejo: el envoltorio se vuelve a dibujar con
+  // su padre y lee la referencia en ese momento.
+  //
+  // Sin esto habría que elegir entre un componente estable con datos
+  // congelados o datos frescos con un componente que se remonta. La referencia
+  // quita esa disyuntiva.
+  const fechasRef = useRef(fechas);
+  fechasRef.current = fechas;
+
+  // La corrección no toca ninguno de los cinco sitios que ya usan la pieza:
+  // siguen escribiéndose exactamente igual que antes.
+  const Celda = useCallback(({ fila }) => !pide(fila) ? null : (
+    <CeldaFechaDeAsiento
+      fila={fila}
+      valor={fechasRef.current[fila.id] || ""}
+      onCambio={(v) => setFechas(prev => ({ ...prev, [fila.id]: v }))} />
+  ), []);
 
   return { pide, falta, cuerpo, Celda };
 }

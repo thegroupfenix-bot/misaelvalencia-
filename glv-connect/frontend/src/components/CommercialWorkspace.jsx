@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
 import { api } from "../api.js";
-import { WORLD_COUNTRIES } from "../config/worldCountries.js";
 import { roleLevel } from "../roleLevels.js";
 import CondicionesComerciales from "./CondicionesComerciales.jsx";
 import Prospectos from "./Prospectos.jsx";
@@ -359,6 +358,107 @@ function CommercialQuoteList({ user, onNavigate }) {
 
 // ─── Screen 3: Nueva cotización ───────────────────────────────────────────────
 
+// ─── GOS-517 · EL DESPLEGABLE OFRECÍA 193 PAÍSES Y EL SERVIDOR ACEPTA 61 ────
+//
+// La cotización se armaba con `WORLD_COUNTRIES`, una lista de 193 países
+// escrita en el frontend. El servidor valida contra `country_catalog`, que hoy
+// tiene 61. O sea que el formulario dejaba elegir CIENTO TREINTA Y DOS países
+// que iban a ser rechazados al guardar.
+//
+// Así apareció el error que reportó el dueño: eligió Venezuela, que está en la
+// lista del frontend y no en el catálogo, y recibió «VE no es un país del
+// catálogo» DESPUÉS de llenar todo el formulario.
+//
+// Y el mensaje del servidor dice por qué importa, no es un capricho de
+// validación: «un destino que no está en el catálogo deja la cotización con una
+// ruta que nadie puede comprobar ni bloquear». El catálogo es lo que conecta un
+// destino con sus requisitos; un país fuera de él no tiene expediente que
+// revisar.
+//
+// Este repositorio ya tenía la regla escrita, en Proveedores: «si la pantalla
+// llevara su propia copia de la máquina de estados, el día que cambie una en el
+// servidor ofrecería un botón que el servidor rechaza, y un botón que falla
+// enseña que el sistema falla». Era exactamente esto, con países.
+//
+// LO QUE ESTO NO HACE
+//
+// Agregar Venezuela al catálogo. Un país del catálogo arrastra su perfil
+// sanitario y sus requisitos de destino, así que darlo de alta es decisión del
+// dueño y hay pantalla para hacerlo —«Ganadería → cargar país»—. Lo que no
+// puede seguir pasando es OFRECERLO sin tenerlo.
+function usePaisesDelCatalogo() {
+  const [paises, setPaises] = useState(null);
+  useEffect(() => {
+    api.getCatalogCountries()
+      .then(d => setPaises(Array.isArray(d) ? d : (d?.countries || [])))
+      .catch(() => setPaises([]));
+  }, []);
+  return paises;
+}
+
+// `null` mientras carga y `[]` si falló: se distinguen a propósito. Un
+// desplegable vacío que no dice nada hace pensar que no hay países; uno que
+// dice que está cargando, no.
+function opcionesDePais(paises) {
+  if (paises === null) {
+    return <option value="" disabled>Cargando países…</option>;
+  }
+  if (!paises.length) {
+    return <option value="" disabled>No se pudo cargar el catálogo de países</option>;
+  }
+  return paises.map(c => (
+    <option key={c.code} value={c.code}>{c.name_es || c.name}</option>
+  ));
+}
+
+// ─── GOS-516 · SE ESCRIBÍA UNA SOLA TECLA Y HABÍA QUE VOLVER A HACER CLIC ───
+//
+// EL DEFECTO, Y POR QUÉ NO SE VE LEYENDO EL FORMULARIO
+//
+// `Label` y `Field` estaban declarados DENTRO del cuerpo de
+// `CommercialNewQuote`. Cada pulsación cambia el estado del formulario, el
+// componente se vuelve a dibujar, y en ese redibujo `Field` y `Label` son
+// FUNCIONES NUEVAS —otra identidad, aunque el código sea idéntico—.
+//
+// React compara el tipo de componente de una posición a la siguiente. Si el
+// tipo cambió, no actualiza: DESMONTA el subárbol y monta uno nuevo. O sea que
+// cada tecla destruía el `<input>` del DOM y creaba otro en su lugar.
+//
+// El `<input>` nuevo nace sin foco. De ahí el síntoma exacto que reportó el
+// dueño: se escribe UN carácter y hay que volver a hacer clic para escribir el
+// siguiente.
+//
+// El valor no se perdía —vive en `form`, que es estado del padre— así que
+// leyendo el formulario todo parece correcto. Lo que se perdía era el foco del
+// navegador, que no está en ningún estado de React.
+//
+// LA CORRECCIÓN
+//
+// Sacarlos al ámbito del módulo. Así su identidad es la misma en todos los
+// dibujos, React reconcilia en vez de remontar, y el `<input>` conserva su
+// foco y su cursor.
+//
+// `Field` leía `errors` por cierre. Al salir del componente ya no lo alcanza,
+// así que el mensaje de error entra COMO PROPIEDAD. No es un rodeo: es lo que
+// hace que el componente sea estable, que es justamente lo que lo arregla.
+function Label({ children, required }) {
+  return (
+    <label style={{ fontSize: 12, fontWeight: 600, color: "var(--color-text-secondary)", display: "block", marginBottom: 5 }}>
+      {children}{required && <span style={{ color: "#dc2626" }}> *</span>}
+    </label>
+  );
+}
+
+function Field({ label, required, error, children }) {
+  return (
+    <div style={{ marginBottom: "1rem" }}>
+      <Label required={required}>{label}</Label>
+      {children}
+      {error && <p style={{ color: "#dc2626", fontSize: 11, margin: "3px 0 0" }}>{error}</p>}
+    </div>
+  );
+}
+
 function CommercialNewQuote({ user, onNavigate, showNotif }) {
   const [form, setForm] = useState({
     origin_country: "", destination_country: "", incoterm: "CIF",
@@ -418,21 +518,8 @@ function CommercialNewQuote({ user, onNavigate, showNotif }) {
     borderRadius: 8, fontSize: 13, background: "var(--color-background-primary)", color: "var(--color-text-primary)", boxSizing: "border-box",
   });
 
-  const Label = ({ children, required }) => (
-    <label style={{ fontSize: 12, fontWeight: 600, color: "var(--color-text-secondary)", display: "block", marginBottom: 5 }}>
-      {children}{required && <span style={{ color: "#dc2626" }}> *</span>}
-    </label>
-  );
-
-  const Field = ({ k, label, required, children }) => (
-    <div style={{ marginBottom: "1rem" }}>
-      <Label required={required}>{label}</Label>
-      {children}
-      {errors[k] && <p style={{ color: "#dc2626", fontSize: 11, margin: "3px 0 0" }}>{errors[k]}</p>}
-    </div>
-  );
-
-  const countryOptions = WORLD_COUNTRIES.map(c => <option key={c.code} value={c.code}>{c.name}</option>);
+  // GOS-517 · Del catálogo del servidor, no de la lista de 193 del frontend.
+  const countryOptions = opcionesDePais(usePaisesDelCatalogo());
 
   return (
     <div style={{ maxWidth: 700 }}>
@@ -448,39 +535,39 @@ function CommercialNewQuote({ user, onNavigate, showNotif }) {
 
       <SectionCard title="Información de la cotización">
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 1.5rem" }}>
-          <Field k="origin_country" label="País de origen" required>
+          <Field error={errors.origin_country} label="País de origen" required>
             <select value={form.origin_country} onChange={e => set("origin_country", e.target.value)} style={inputStyle("origin_country")}>
               <option value="">Seleccione...</option>{countryOptions}
             </select>
           </Field>
-          <Field k="destination_country" label="País de destino" required>
+          <Field error={errors.destination_country} label="País de destino" required>
             <select value={form.destination_country} onChange={e => set("destination_country", e.target.value)} style={inputStyle("destination_country")}>
               <option value="">Seleccione...</option>{countryOptions}
             </select>
           </Field>
-          <Field k="incoterm" label="Incoterm" required>
+          <Field error={errors.incoterm} label="Incoterm" required>
             <select value={form.incoterm} onChange={e => set("incoterm", e.target.value)} style={inputStyle("incoterm")}>
               {INCOTERMS.map(i => <option key={i} value={i}>{i}</option>)}
             </select>
           </Field>
-          <Field k="currency" label="Moneda" required>
+          <Field error={errors.currency} label="Moneda" required>
             <select value={form.currency} onChange={e => set("currency", e.target.value)} style={inputStyle("currency")}>
               <option value="USD">USD — Dólar estadounidense</option>
               <option value="EUR">EUR — Euro</option>
             </select>
           </Field>
-          <Field k="quantity" label="Cantidad" required>
+          <Field error={errors.quantity} label="Cantidad" required>
             <input type="number" min="0.01" step="any" value={form.quantity} onChange={e => set("quantity", e.target.value)} style={inputStyle("quantity")} placeholder="ej. 5000" />
           </Field>
-          <Field k="unit" label="Unidad" required>
+          <Field error={errors.unit} label="Unidad" required>
             <select value={form.unit} onChange={e => set("unit", e.target.value)} style={inputStyle("unit")}>
               {["kg","TM","litros","unidades","cajas"].map(u => <option key={u} value={u}>{u}</option>)}
             </select>
           </Field>
-          <Field k="payment_conditions" label="Condiciones de pago">
+          <Field error={errors.payment_conditions} label="Condiciones de pago">
             <input value={form.payment_conditions} onChange={e => set("payment_conditions", e.target.value)} style={inputStyle("payment_conditions")} placeholder="ej. 30/60/90 días" />
           </Field>
-          <Field k="validity_days" label="Vigencia (días)">
+          <Field error={errors.validity_days} label="Vigencia (días)">
             <input type="number" min="1" value={form.validity_days} onChange={e => set("validity_days", e.target.value)} style={inputStyle("validity_days")} />
           </Field>
         </div>
@@ -488,7 +575,7 @@ function CommercialNewQuote({ user, onNavigate, showNotif }) {
 
       <SectionCard title="Cliente (opcional)">
         <p style={{ margin: "0 0 1rem", fontSize: 12, color: "var(--color-text-secondary)" }}>Si no selecciona cliente, la cotización queda como borrador interno.</p>
-        <Field k="client_id" label="Cliente aprobado">
+        <Field error={errors.client_id} label="Cliente aprobado">
           <select value={form.client_id} onChange={e => set("client_id", e.target.value)} style={inputStyle("client_id")}>
             <option value="">Sin cliente asignado</option>
             {clients.map(c => <option key={c.id} value={c.id}>{c.name} ({c.country})</option>)}
@@ -1030,7 +1117,8 @@ function NewMatrixForm({ onCreated, showNotif }) {
   };
 
   const inp = { padding: "7px 10px", border: "1px solid var(--color-border-tertiary)", borderRadius: 7, fontSize: 12, background: "var(--color-background-primary)", color: "var(--color-text-primary)", width: "100%", boxSizing: "border-box" };
-  const countryOptions = WORLD_COUNTRIES.map(c => <option key={c.code} value={c.code}>{c.name}</option>);
+  // GOS-517 · Del catálogo del servidor, no de la lista de 193 del frontend.
+  const countryOptions = opcionesDePais(usePaisesDelCatalogo());
 
   return (
     <div style={{ background: "var(--color-background-secondary)", border: "1px solid var(--color-border-tertiary)", borderRadius: 10, padding: "1rem 1.25rem", marginBottom: "1rem" }}>
@@ -1114,7 +1202,8 @@ function NewRuleForm({ onCreated, showNotif }) {
   };
 
   const inp = { padding: "7px 10px", border: "1px solid var(--color-border-tertiary)", borderRadius: 7, fontSize: 12, background: "var(--color-background-primary)", color: "var(--color-text-primary)", width: "100%", boxSizing: "border-box" };
-  const countryOptions = WORLD_COUNTRIES.map(c => <option key={c.code} value={c.code}>{c.name}</option>);
+  // GOS-517 · Del catálogo del servidor, no de la lista de 193 del frontend.
+  const countryOptions = opcionesDePais(usePaisesDelCatalogo());
 
   return (
     <div style={{ background: "var(--color-background-secondary)", border: "1px solid var(--color-border-tertiary)", borderRadius: 10, padding: "1rem 1.25rem", marginBottom: "1rem" }}>
