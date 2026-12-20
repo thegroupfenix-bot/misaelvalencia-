@@ -405,7 +405,27 @@ operación y no del reloj UTC.
 Salieron de sacar las sumas de dinero de SQL (GOS-65). Las tres son decisiones
 suyas o de su contador, no técnicas.
 
-### 1 · ¿El redondeo va por línea o al final?
+### 1 · ¿El redondeo va por línea o al final? — **CERRADO (2026-12-20, GOS-511)**
+
+**No había nada que decidir: cada uno ya hace lo que esta nota decía que debía
+hacer.** Lo medí en el código en vez de volver a preguntarlo.
+
+**La factura electrónica redondea POR LÍNEA.** `services/einvoicing.js:453`
+calcula cada línea con `M.lineTotal(...)`, que divide la escala de tasa y
+redondea a la unidad menor de la moneda de la factura. El subtotal se arma
+sumando esas líneas **ya redondeadas** (`subtotal = M.add(subtotal, base)`,
+donde `base = gross - disc` y `gross` es el total de línea redondeado). Eso es
+redondeo por línea, que es justamente lo que hace una factura electrónica.
+
+**Los informes y la valorización de inventario redondean AL FINAL**, con
+`M.sumRates(...)` y `M.roundAggregate(...)`, que es lo que corresponde ahí: un
+informe de valor no emite un documento por renglón.
+
+La pregunta quedó escrita cuando el comportamiento aún no estaba diferenciado, y
+nadie la cerró cuando se diferenció. No hay cambio que hacer, y por lo tanto no
+hay totales que se muevan.
+
+### Lo que decía esta nota, por historia
 
 Medido con cuatro líneas: **33,35 redondeando al final, 33,37 redondeando por
 línea.** Dos centavos.
