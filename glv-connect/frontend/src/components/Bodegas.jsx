@@ -87,7 +87,10 @@ function Ubicaciones({ bodegaId, puedeGestionar = true, onHecho }) {
         </p>
       </div>
 
-      {ubic.cargando ? (
+      {/* El mismo defecto que el de la lista de abajo: en una RECARGA no se
+          sustituye lo que hay, porque el campo del código de la ubicación está
+          justo debajo y se vaciaría a media escritura. */}
+      {ubic.cargando && lista.length === 0 ? (
         <p style={{ fontSize: 13, opacity: .7 }}>Cargando ubicaciones…</p>
       ) : lista.length === 0 ? (
         <Empty icon="▱" title="Esta bodega todavía no tiene ubicaciones"
@@ -237,7 +240,22 @@ export default function Bodegas({ puedeGestionar = true }) {
           Bodegas registradas {bodegas.length ? `(${bodegas.length})` : ""}
         </strong>
 
-        {lista.cargando ? (
+        {/* ─── GOS-512 · RECARGAR NO PUEDE BORRAR LO QUE SE ESTÁ ESCRIBIENDO ──
+            Esto decía `lista.cargando ? <Cargando/> : <lista/>`. En la PRIMERA
+            carga está bien. En una RECARGA es un defecto: sustituye la lista
+            entera por un texto, React desmonta las filas, y con ellas se van
+            los campos no controlados que hay dentro.
+
+            Medido: elegir «USD» en declarar la moneda, crear una bodega
+            —que recarga la lista— y el select vuelve a vacío. Y como lleva
+            `required`, pulsar «Declarar» NO ENVÍA NADA y no lanza ningún
+            error: el navegador muestra su burbuja y el botón parece no hacer
+            nada. Un botón que falla enseña que el sistema falla.
+
+            Lo encontró una prueba de ancho móvil de otra sesión, que falló
+            porque en móvil la recarga alcanza a ocurrir entre elegir y pulsar.
+            En escritorio pasaba por milisegundos, no porque estuviera bien. */}
+        {lista.cargando && bodegas.length === 0 ? (
           <p style={{ fontSize: 13, opacity: .7, marginTop: 8 }}>Cargando…</p>
         ) : bodegas.length === 0 ? (
           <div style={{ marginTop: 8 }}>

@@ -2146,3 +2146,100 @@ revisable**: él la corrige en la pantalla sin tocar código.
 El criterio es el suyo, literal: **por especialidad**. Cada área recibe los
 módulos de su oficio y ninguno más, y lo que cruza entre áreas son soportes y
 avisos —no módulos—, que es lo que él mismo definió al contestar la P63.
+
+---
+
+# P76 · ¿Un despacho puede salir sin cantidad planeada?
+
+**Abierta el 20 de diciembre de 2026 (GOS-511). Preguntada, sin respuesta aún.**
+
+## De dónde sale
+
+Nada obliga a declarar la cantidad de un despacho: ni el servidor ni el
+formulario. Y sin remisión, esa cantidad **es** la base contra la que se compara
+lo recibido en el acta.
+
+Sin ella no hay comparación posible, y por lo tanto **no hay tolerancia de merma
+que invocar**: el 5 % del Decreto 1165 que el dueño citó al contestar la P70 se
+mide contra el documento de transporte. Sin cantidad de referencia no hay nada
+contra qué medirlo.
+
+## Lo que YA se corrigió sin esperar la respuesta
+
+Porque no era una regla de negocio, sino que el sistema dijera la verdad:
+
+- el servicio reporta `sin_base_de_comparacion: true` en vez de dejar que
+  `hay_diferencia: false` se confunda con «el peso cuadró»;
+- el aviso dice que **no se comparó contra nada**, en vez de afirmar que se
+  comparó contra un plan que no existe;
+- la pantalla muestra **«sin comparar»** con su explicación, y ya no imprime
+  «null kg» ni inventa un sobrante de 30.000 toneladas.
+
+Así que **nada está bloqueado esperando esta respuesta**. El acta ya no engaña.
+
+## Lo que falta decidir, y es suyo
+
+Si además hay que **impedir que ese despacho exista**.
+
+- **Bloquear**: obliga a pesar o estimar antes de despachar. Más fricción en el
+  patio, control real: ningún acta puede nacer sin base.
+- **Permitir y marcar**: la operación sigue, pero el acta nace advertida y no
+  sirve de soporte para un reclamo ni para invocar la tolerancia.
+
+**Hoy hace la segunda**, que es el valor por omisión y el que no inventa una
+regla que él no dio.
+
+## Por qué importa para la urea
+
+Una importación de 30.000 toneladas se descarga en muchos viajes. Si los
+despachos del patio al cliente salen sin cantidad declarada, la merma terrestre
+—que el dueño situó entre 0,2 % y 0,5 % al contestar la P70— no se puede medir
+en ninguno de ellos.
+
+---
+
+# P77 · ¿Cuál de las tres tablas de viaje es «el viaje»?
+
+**Abierta el 20 de diciembre de 2026 (GOS-512). Bloquea la tarea 7.**
+
+## El hecho
+
+Existen **tres** maneras de registrar que una carga viajó:
+
+| tabla | qué trae | de dónde viene |
+|---|---|---|
+| `vessel_voyages` | 28 columnas: NOR, atraque, inicio y fin de cargue, calados de entrada y salida, B/L, capitán | el mundo del fletamento; cuelga de `charter_fixtures` |
+| `logistics_voyages` | 23 columnas: naviera, reserva, puertos, ETD/ATD/ETA/ATA, B/L, agentes | el mundo del embarque en contenedor o línea regular |
+| `charter_fixtures` | 40 columnas: el contrato de fletamento, flete, estadías, demoras | el contrato, no el viaje |
+
+Las tres están **en cero filas**, así que todavía no hay historia que respetar:
+hoy es el momento más barato para decidirlo.
+
+## Por qué no lo decido yo
+
+Para enlazar un lote de animales a su viaje —que es lo que falta de la tarea
+7— hay que poner la llave en alguna de ellas. Elegir a ojo no es un detalle
+técnico: es decidir qué clase de negocio es el estándar de la casa.
+
+- Si el ganado viaja en **buque fletado**, el viaje es `vessel_voyages`.
+- Si viaja en **línea regular con reserva**, es `logistics_voyages`.
+- Si en los dos casos según la operación, entonces el lote necesita **las dos
+  llaves** y una regla que impida llenar ambas, o una tabla puente.
+
+Y hay una cuarta posibilidad que conviene nombrar: que **una de las tres sobre**
+y esté ahí por haberse construido dos veces, que es exactamente la redundancia
+que el dueño prohibió y la misma pregunta de la P62 sobre cuál tabla es «la
+operación».
+
+## Lo que haría falta saber
+
+**¿Cómo viajan hoy sus animales en pie: en buque fletado por GLV, en línea
+regular con reserva, o las dos cosas según el destino?**
+
+Con eso la estructura se construye sola y sin inventar nada.
+
+## Lo que NO está bloqueado por esto
+
+El registro de a bordo ya existe (`journey_welfare_log`: mortalidad, agua,
+alimento, animales caídos, temperatura, humedad). Lo que falta ahí es la
+**densidad por cabeza**, que es norma y es la **P71**, no esta pregunta.

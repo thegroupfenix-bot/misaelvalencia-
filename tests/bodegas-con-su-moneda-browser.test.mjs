@@ -405,3 +405,54 @@ for (const [nombre, ancho, alto] of [
       } finally { await ctx.close(); }
     });
 }
+
+// ─── GOS-512 · RECARGAR NO PUEDE BORRAR LO QUE SE ESTÁ ESCRIBIENDO ──────────
+//
+// La pantalla hacía `lista.cargando ? <Cargando/> : <lista/>`. En la PRIMERA
+// carga está bien. En una RECARGA sustituía la lista entera por un texto, React
+// desmontaba las filas, y con ellas se iban los campos no controlados de
+// adentro.
+//
+// El efecto medido: elegir «USD» en declarar la moneda, crear una bodega —que
+// recarga la lista— y el select vuelve a vacío. Y como lleva `required`,
+// pulsar «Declarar» NO ENVÍA NADA y no lanza ningún error: el navegador muestra
+// su burbuja de validación y el botón parece no hacer nada.
+//
+// Lo destapó la prueba de ancho móvil de arriba, porque en móvil la recarga
+// alcanza a ocurrir entre elegir y pulsar. En escritorio pasaba por
+// milisegundos, no porque estuviera bien. Esta prueba lo afirma DIRECTAMENTE,
+// a ancho de escritorio y sin depender de ninguna carrera: si alguien revierte
+// el arreglo, el mensaje dice qué se rompió en vez de hablar de anchos.
+test('una recarga de la lista no borra lo que el usuario ya eligió', async () => {
+  const { page, ctx, enviados } = await abrir();
+  try {
+    const sel = page.locator('[data-declarar-moneda="BG-MIA"]');
+    await sel.selectOption('USD', { timeout: 10000 });
+    assert.equal(await sel.inputValue(), 'USD', 'no quedó elegida de entrada');
+
+    // Crear una bodega dispara `lista.recargar()`, que es lo que antes
+    // desmontaba la fila de BG-MIA con su select adentro.
+    await page.locator('[data-bodega-codigo]').fill('BG-RECARGA');
+    await page.locator('[data-bodega-nombre]').fill('Bodega de recarga');
+    await page.locator('[data-crear-bodega]').click();
+    for (let i = 0; i < 40 && !enviados.some((x) => x.m === 'POST'
+         && x.p === '/procurement/warehouses'); i++) {
+      await page.waitForTimeout(50);
+    }
+    await page.waitForTimeout(400);
+
+    assert.equal(await sel.inputValue(), 'USD',
+      'la recarga borró la moneda que el usuario ya había elegido');
+
+    // Y lo que importa de verdad: el botón SÍ envía después de la recarga.
+    await page.locator('[data-bodega="BG-MIA"]')
+      .getByRole('button', { name: /^Declarar$/ }).click({ timeout: 5000 });
+    for (let i = 0; i < 40 && !enviados.some((x) => x.m === 'PATCH'); i++) {
+      await page.waitForTimeout(50);
+    }
+    const patch = enviados.find((x) => x.m === 'PATCH');
+    assert.ok(patch, `«Declarar» no envió nada tras la recarga: ${
+      enviados.map((x) => x.m + ' ' + x.p).join(', ')}`);
+    assert.equal(patch.body?.currency, 'USD');
+  } finally { await ctx.close(); }
+});

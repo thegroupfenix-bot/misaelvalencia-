@@ -1,54 +1,68 @@
-# Ejecución: GOS-511 · Un acta que nadie revisó no puede leerse como un acta que cuadró — auditoría del PR 225
+# Ejecución: GOS-512 · Recargar la lista borraba lo que el usuario estaba escribiendo — auditoría del PR 226
 
-SHA auditado: `65ce4d1` (encabezado previo). Este commit sucesor cambia únicamente `glv-connect/backend/tests/el-acta-sin-base-no-dice-que-cuadro.test.js`, `tests/acta-de-recibo-sustento-browser.test.mjs` y este informe (un commit no puede citar su propio SHA).
-Entorno: **Node 22.24.0** (`/opt/hostedtoolcache/node/22.24.0`), Chromium del sistema (`/usr/bin/chromium`), `playwright-core` instalado fuera del repo (`/tmp/pw`, vía `PLAYWRIGHT_CORE`), `DIST=/tmp/glv-dist`.
+SHA auditado: `8109835` (encabezado al iniciar esta auditoría; lógica y pruebas de GOS-512 en `88a5b2d`). El commit sucesor cambia **únicamente** este informe; no altera la lógica ni debilita ninguna prueba (un commit no puede citar su propio SHA).
+Entorno: **Node 22.24.0** (`/opt/hostedtoolcache/node/22.24.0`), Chromium del sistema (`CHROME_PATH=/usr/bin/chromium`), `playwright-core` instalado fuera del repo (`/tmp/pw`, vía `PLAYWRIGHT_CORE`), `DIST=/tmp/glv-dist`.
 
 ## Corrección de la evidencia anterior
 
-El informe previo (GOS-510) afirmaba que el commit solo cambiaba la prueba de bodegas y el informe. **Es obsoleto:** el PR 225 es GOS-511 y cambia además `glv-connect/backend/services/receptions.js`, `glv-connect/frontend/src/components/ActaDeRecibo.jsx`, `glv-connect/frontend/src/components/ui/Kit.jsx` (`Chip`, `Field`, `Empty`, `Fallo` reenvían atributos), `tests/acta-de-recibo-sustento-browser.test.mjs`, `tests/bodegas-con-su-moneda-browser.test.mjs` y la prueba de backend nueva.
+El informe previo (GOS-511, PR 225) afirmaba que el commit sucesor cambiaba **únicamente** el informe de GOS-511. **Es obsoleto:** el PR 226 (GOS-512) cambia además los archivos listados abajo. Se retira esa afirmación.
 
-## Hallazgo de esta auditoría (corregido)
+## Archivos modificados por el PR 226
 
-La suite completa del backend dio **1 fallo**: `pruebas-con-base-propia.test.js` → «ninguna prueba que cargue la base escribe en la de desarrollo». Causa: `el-acta-sin-base-no-dice-que-cuadro.test.js` cargaba `services/receptions` (y con él la base) sin fijar `DB_PATH`. Corrección: `process.env.DB_PATH = ":memory:";` antes de todo `require` (el commit remoto `0b048d3` aplicó la misma corrección en paralelo; se integró sin duplicarla). Tras la corrección, ambos archivos pasan 12/12.
+| Archivo | Cambio |
+|---|---|
+| `glv-connect/frontend/src/components/Bodegas.jsx` | Corrección GOS-512 (ver abajo) |
+| `tests/bodegas-con-su-moneda-browser.test.mjs` | Prueba nueva (12.ª) |
+| `glv-connect/docs/INFORME_2026-12-20_LA_UREA.md` | Renombrado desde `INFORME_2026-12-19…`; encabezado con la respuesta de fondo |
+| `glv-connect/docs/INFORME_2026-12-18_CORRIDA_AUTONOMA.md` | Ajuste de una línea (referencia) |
+| `glv-connect/docs/CEGUERA_DE_LAS_DETECTORAS.md` | De 27 a 31 lecciones |
+| `glv-connect/docs/COLA_DE_TRABAJO.md` | Pregunta del redondeo cerrada por medición |
+| `glv-connect/docs/PREGUNTAS_ABIERTAS.md` | P76 (despacho sin cantidad planeada) |
+| `docs/automation/latest-execution-report.md` | Este informe |
 
-## Ampliación de la prueba de ActaDeRecibo (320 px y 390 px)
+## La corrección (GOS-512)
 
-`abrir()` acepta ahora `ancho`/`alto`. Por cada ancho (320 y 390) hay dos pruebas nuevas:
+`Bodegas.jsx` hacía `lista.cargando ? <Cargando/> : <lista/>`: en una **recarga** sustituía la lista por un texto, React desmontaba las filas y con ellas los campos no controlados (el `select` de moneda con `required`). Tras elegir «USD» y crear una bodega, el select quedaba vacío y «Declarar» no enviaba nada, sin error visible. Ahora el texto de carga sale solo si no hay nada que mostrar: `lista.cargando && bodegas.length === 0` (lista de bodegas) y `ubic.cargando && lista.length === 0` (ubicaciones). Una recarga conserva las filas montadas y, con ellas, lo elegido o escrito.
 
-1. **Aviso, campos y botón visibles y accionables**: `[data-sin-base-de-comparacion]`, `[data-kg-recibido]` y `[data-enviar-acta]` son visibles, miden > 0, caben en el ancho y `elementFromPoint` en su centro devuelve el propio elemento (nada los tapa); el botón queda habilitado (con lugar y peso) y el clic **envía** el acta (1 petición). `documentElement`, `body` y `main` no tienen desplazamiento horizontal (`scrollWidth − clientWidth ≤ 1`).
-2. **Sin capas**: 0 `dialog[open]`/`[role=dialog]`/`[role=alertdialog]`/`[aria-modal=true]`; ningún elemento `fixed`/`sticky` visible cubre ≥ 95 % del viewport; ni `html` ni `body` bloquean el scroll (`overflow:hidden`/`position:fixed`) ni llevan clase `modal-open`/`no-scroll`/`scroll-lock`.
+## La prueba nueva
 
-## Comandos y resultados (todos con Node 22.24.0)
+`tests/bodegas-con-su-moneda-browser.test.mjs`, prueba 12: «una recarga de la lista no borra lo que el usuario ya eligió». En el archivo existente, a ancho de escritorio y sin depender de una carrera: elige la moneda, provoca la recarga, comprueba que la selección sigue y que «Declarar» envía el PATCH.
+
+## Comandos y resultados (Node 22.24.0, encabezado `8109835`)
 
 | Comando | Resultado |
 |---|---|
 | `cd glv-connect/backend && npm ci` | instala sin error |
-| `cd glv-connect/frontend && npm ci && VITE_API_URL= npx vite build --outDir /tmp/glv-dist` | compila sin errores |
-| `cd glv-connect/backend && npm test` (antes de la corrección) | **4877 pruebas: 4876 pasan, 1 falla** (la descrita arriba), 0 omitidas, 0 canceladas |
-| `node --test tests/el-acta-sin-base-no-dice-que-cuadro.test.js` (backend) | **5/5**, 0 fallos, 0 omitidas |
-| `node --test tests/el-acta-sin-base-no-dice-que-cuadro.test.js tests/pruebas-con-base-propia.test.js` (tras corregir) | **12/12** |
-| `DIST=/tmp/glv-dist node --test tests/acta-de-recibo-sustento-browser.test.mjs` | **10/10** (6 previas + 4 nuevas a 320/390), 0 fallos, 0 omitidas |
+| `cd glv-connect/frontend && npm ci && VITE_API_URL= npx vite build --outDir /tmp/glv-dist` | compila sin errores (solo aviso de tamaño de chunk) |
+| `cd glv-connect/backend && npm test` (suite completa) | **4877/4877 pasan**, 0 fallos, 0 canceladas, 0 omitidas |
+| `node --test tests/bodegas-con-su-moneda-browser.test.mjs` | **12/12**, 0 fallos, 0 omitidas |
 | `npm run test:pwa` | **18/18**, 0 fallos, 0 omitidas |
-| `DIST=/tmp/glv-dist npm run test:pwa-browser` | exit 0; **424 líneas PASS, 0 FAIL**; último archivo (`todo-el-texto-se-lee-browser`) 6/6 |
+| `npm run test:pwa-browser` | exit 0; **424 líneas PASS, 0 FAIL** |
 
-La suite completa del backend **se re-ejecuta tras la corrección** en CI (`GLV-Connect PR Validation`); localmente solo se re-ejecutaron los dos archivos afectados (12/12), no las 4877 pruebas completas.
+(Variables para las pruebas de navegador: `PLAYWRIGHT_CORE=/tmp/pw/node_modules/playwright-core DIST=/tmp/glv-dist CHROME_PATH=/usr/bin/chromium`.)
 
-## Requisitos PWA confirmados en `test:pwa-browser` (encabezado final)
+## Bodegas confirmado (prueba de navegador)
 
-- Botón de instalación visible en escritorio (sin `beforeinstallprompt`, el clic muestra guía no modal y cerrable).
-- Botón dentro del menú móvil a 320 y 390 px (hamburguesa visible, panel acotado sin overlay).
-- `beforeinstallprompt`: el prompt nativo solo se usa con clic explícito; cancelar muestra guía; aceptar oculta botones.
-- Guía breve y no bloqueante cuando no existe prompt nativo; no tapa WhatsApp (`elementFromPoint`).
-- Instrucciones Safari para iPhone/iPad y iPadOS en modo escritorio (Macintosh + táctil); un Mac real recibe la guía genérica.
-- Controles ocultos en modo `standalone` y tras `appinstalled`.
-- `registro-clientes.html`: controles presentes y sin capas a pantalla completa.
+- Pruebas 9, 10 y 11: escritorio 1440, móvil 390 y móvil 320; los tres formularios caben, se ven y se pueden accionar.
+- Prueba 12: la selección se conserva tras la recarga y se envía el PATCH.
+- Sin desplazamiento horizontal, sin modal, `dialog`, bloqueo de scroll ni overlay de pantalla completa en esos anchos (comprobaciones de esas pruebas y de `test:pwa-browser`).
+- `registro-clientes.html`: controles presentes y sin capas a pantalla completa (`test:pwa-browser` y `test:pwa`).
+
+## Requisitos PWA confirmados (`test:pwa` 18/18 y `test:pwa-browser` 424 PASS)
+
+- Botón de instalación visible en escritorio.
+- Botón dentro del menú móvil (320 y 390 px).
+- `beforeinstallprompt`: prompt nativo solo con clic explícito.
+- Guía breve y no bloqueante cuando no hay prompt nativo.
+- Instrucciones Safari para iPhone, iPad e iPadOS en modo escritorio.
+- Controles ocultos en modo instalado (`standalone` y tras `appinstalled`).
 
 ## CI
 
-Consulta intermedia sobre `65ce4d1`: Website validation, GLV forms validation y GLV-Connect PR Validation `success`; **GOS release verification `in_progress`** al momento de la consulta. El resultado final de los runs del commit sucesor se registra en el comentario del PR, porque este archivo no puede citar el resultado de su propio commit.
+Se consulta tras publicar este commit; el estado de los cuatro workflows (GOS release verification, GLV-Connect PR Validation, GLV forms validation, Website validation) del encabezado final se registra en el comentario del PR, porque este archivo no puede citar su propio SHA. Si quedan en `action_required` sin jobs, un propietario debe aprobarlos o relanzarlos; no se puede forzar desde aquí.
 
 ## Omisiones
 
-- Sin verificar en Safari real (las pruebas de Safari son simuladas por user-agent).
-- Suite completa del backend no re-ejecutada íntegra tras la corrección (ver arriba).
+- Sin Safari real (las pruebas de Safari simulan el user-agent).
+- No se repitió la puerta en las tres zonas horarias (Bogotá, Tokio, GMT+12) citada en la descripción del PR; se ejecutó una vez con la zona del runner.
 - Sin merge ni despliegue.

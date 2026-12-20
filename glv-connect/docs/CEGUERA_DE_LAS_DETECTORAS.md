@@ -879,3 +879,189 @@ dejaría su mensaje puesto encima de la siguiente, que está sana. Va en
 `getDerivedStateFromProps` y no en un efecto porque tiene que pasar **antes** de
 dibujar; en un efecto, el usuario alcanzaría a ver el error ajeno durante un
 cuadro.
+
+## 28 · El ancla que se pierde en silencio, y la prueba que pasa por eso
+
+Cometí el mismo error dos veces el mismo día, con horas de diferencia. La
+segunda vez ya había escrito la corrección de la primera.
+
+Puse un atributo de prueba sobre un `<Chip>`:
+
+    <Chip tone="warn" data-sin-cantidad-despachada>sin cantidad declarada</Chip>
+
+`Chip` recibe `{ children, tone, mono, title }` y **no reenvía el resto**. El
+atributo no llega al DOM. No hay error, no hay aviso: simplemente no existe.
+
+### Por qué esto es peor que un ancla que falta
+
+Porque una prueba que afirma `count === 1` falla y se ve. Pero una que afirma
+`count === 0` —«este elemento NO debe estar»— **pasa por el motivo equivocado**:
+pasa porque el ancla nunca llega, no porque el elemento esté ausente. Una
+guarda así puede llevar meses verde sin guardar nada.
+
+Y la inconsistencia era el terreno: `Card` y `Btn` sí reenviaban, `Chip`,
+`Field`, `Empty` y `Fallo` no. Seis piezas del mismo kit, dos comportamientos.
+Quien escribe no tiene forma de saber cuál le tocó salvo leyendo la firma.
+
+Se cerró la causa: las seis reenvían. Mientras no reenvían todas, la regla es
+poner el ancla en un envoltorio.
+
+### Y la otra firma que descarta lo que le dan
+
+`Empty` recibe `{ icon, title, hint }` y **descarta los hijos**. Escribí
+`<Empty>texto</Empty>`, que no muestra nada: un estado vacío invisible, que es
+exactamente la pantalla en blanco que este repositorio persigue. Lo encontré
+leyendo la firma, no suponiéndola.
+
+## 29 · Una prueba que pasa sola puede estar rompiendo a su vecina
+
+Escribí un archivo de prueba, lo corrí solo y dio 5/5. Lo di por bueno. La
+suite completa salió con una falla, y era él: el detector
+`pruebas-con-base-propia` se puso rojo porque mi archivo cargaba la base de
+desarrollo sin fijar `DB_PATH`.
+
+La función que probaba es **pura** y no escribe nada. Pero
+`require("../services/receptions")` arrastra `db/database`, y eso ABRE la base:
+compartida, persistente, la misma que lee el resto de la suite. El detector no
+espera a que alguien escriba —basta con abrirla—, y tiene razón, porque las
+filas que una prueba siembre ponen en rojo a pruebas ajenas en la corrida
+siguiente, señalando al archivo equivocado.
+
+Correr lo que uno tocó no es correr la suite. Y el primer intento de localizar
+la falla lo escribí mal —`node --test tests/` toma el directorio como una sola
+prueba y reporta «pass 0, fail 1»—, así que medí nada y creí haber medido.
+
+## 30 · Un `SUM` dentro de un `CREATE VIEW` es invisible para el detector
+
+El detector de sumas de dinero en SQL recorre `services`, `routes`, `utils` y
+`middleware`. No recorre `db/` ni `herramientas/`: 49 archivos.
+
+Ahí vive `v_trade_by_country_product`, una vista con `SUM(o.shipment_value)`
+sobre una columna REAL. Y una vista es el peor sitio para esconderlo: el
+servicio que la consulta escribe `SELECT * FROM v_trade_by_country_product`,
+que es sintácticamente inocente. El `SUM` no está en su código. Ningún detector
+que lea servicios lo va a ver nunca.
+
+Medí los 49 archivos: hay **exactamente una**, y nadie la lee, así que el
+defecto está latente. Agrupa por `currency`, así que al menos no mezcla
+monedas.
+
+Lo que esto enseña no es «falta una carpeta en el barrido». Es que **una vista
+no se puede corregir en SQL**: un `SELECT` no puede llamar al motor de dinero.
+O se retira, o quien la lea tiene que volver a sumar. Extender el detector sin
+resolver eso solo pondría la puerta roja.
+
+## 31 · `Number(null)` no es NaN: es cero, y por eso inventó un sobrante
+
+`ActaDeRecibo` calculaba la cantidad despachada así:
+
+    const despachado = contada ? Number(d.planned_units) : Number(d.planned_kg);
+
+Nada obliga a declarar esa cantidad, así que llega nula. Y `Number(null)` **no
+es NaN**: es **0**. Toda la aritmética de abajo siguió funcionando, sin un
+error, sobre una base inventada.
+
+El resultado: en un despacho de 30.000 toneladas sin cantidad declarada, la
+pantalla mostraba **«sobran 30000000 kg»**. Un sobrante que no existe, en el
+número que decide el reclamo, justo encima del botón de enviar el acta.
+
+`Number.isFinite` no lo atrapa, porque 0 es finito. La única forma de
+distinguir «no hay cantidad» de «la cantidad es cero» es mirar el valor crudo
+antes de convertirlo. Y la distinción importa de verdad: contra un despacho
+declarado en cero, lo que llega SOBRA, y eso es un hallazgo real que no se
+puede confundir con la falta de dato.
+
+### Lo mismo, un nivel más arriba: la ausencia de control leída como control
+
+El servicio tenía la versión seria del mismo problema. Sin base de comparación
+la diferencia salía nula, `hay_diferencia` salía false, y el acta reportaba
+**exactamente lo mismo** que un acta donde el peso cuadró al gramo.
+
+Quien firma no podía distinguir «cuadró» de «nadie revisó». Y el aviso lo
+empeoraba: afirmaba que «se comparó contra lo PLANEADO» cuando no había plan.
+Un aviso que afirma una comparación que no ocurrió engaña peor que el silencio.
+
+La regla que queda: **una guarda que no corrió tiene que decirlo**. Reportar su
+resultado por omisión como si hubiera corrido es la forma más barata de que un
+control deje de existir sin que nadie se entere.
+
+## 32 · La coincidencia de texto tomada por hallazgo, cinco veces en un día
+
+Arreglé un defecto real —recargar una lista borraba lo que el usuario estaba
+escribiendo— y acto seguido escribí, en el mensaje del commit y en el informe al
+dueño, que **«el mismo patrón aparece en siete pantallas más»**.
+
+Era falso. Lo medí después y las siete estaban bien.
+
+### Qué pasó exactamente
+
+Busqué `\.cargando \?` y conté ocho coincidencias. Pero ese texto aparece igual
+en la forma CORRECTA y en la INCORRECTA:
+
+    // mía, el defecto: sustituye los datos por un texto
+    {lista.cargando ? <Cargando/> : <lista/>}
+
+    // las otras siete, correcta: el indicador solo suprime el estado vacío
+    {lista.length === 0 && !lista.cargando ? <Empty/> : <lista/>}
+
+La segunda nunca desmonta nada: con datos presentes, renderiza la lista. Y las
+otras cuatro menciones de `cargando` son ADITIVAS —ponen «Cargando…» al lado del
+contenido, no en su lugar—.
+
+De las **120 menciones de `cargando`** en los componentes, **la mía era la
+única** que se apartaba del patrón de la casa. El código ya lo hacía bien en
+todas partes; el forastero era yo.
+
+### Las otras cuatro veces del mismo error, el mismo día
+
+1. «GOS no puede registrar una importación» — la ruta no destructura `type`,
+   cierto, pero el sistema vivo es el esqueleto de operaciones, que admite
+   IMPORTACION como primer tipo y tiene pantalla.
+2. «Un agente puede cerrar operaciones» — el servicio solo comprueba que no sea
+   quien la abrió, cierto, pero la RUTA exige el permiso APROBAR. Mi sondeo
+   llamó al servicio directo y se saltó la puerta que sí existe.
+3. «Nada prueba el flujo de la urea» — ya estaba probado de punta a punta.
+4. «Las bodegas no tienen pantalla» — busqué `"/warehouses` y el código dice
+   `"/procurement/warehouses"`. Construí 280 líneas sobre esa conclusión.
+
+### La regla que queda
+
+**Un grep encuentra texto, no defectos.** Antes de afirmar que algo está mal en
+N sitios hay que abrir los N sitios, porque la misma subcadena vive en la forma
+correcta y en la rota. Y antes de afirmar que una capacidad no existe, hay que
+buscarla con el nombre que el código le da, no con el que uno supone.
+
+Lo único que salvó las cinco veces fue el orden: **medir antes de tocar.** En
+el caso de las siete pantallas, actuar sobre mi propia conclusión habría
+«corregido» siete archivos sanos, y ese sí habría sido el daño.
+
+## 33 · Una nota de la cola puede quedarse atrás, y entonces miente
+
+La tarea 7 —transporte marítimo de animales vivos— decía que «no existe ninguna
+columna de mortalidad, densidad de carga, agua ni alimento».
+
+Medido contra la base: **`journey_welfare_log` ya existe** con `mortality`,
+`water_given`, `feed_given`, `animals_down`, `temperature_c` y `humidity_pct`, y
+`animal_events` la referencia con llave foránea. Y **`reg_journey_limits` tiene
+seis filas sembradas** con su citación del Reglamento (CE) 1/2005.
+
+La nota describía un hueco que en buena parte ya se había llenado, y quien la
+leyera iba a construir de nuevo lo que ya estaba.
+
+Lo que el remedido sí confirma, y es más fino que lo que la nota decía:
+
+  · las seis filas son límites de transporte TERRESTRE —horas de tramo,
+    descanso, intervalo de agua—, no marítimos, y las seis están marcadas
+    «sin verificar»;
+  · `animal_lots` no enlaza a ningún viaje: tiene `operation_id` pero ni
+    `voyage_id` ni `vessel_id`, así que con varios viajes por operación no se
+    sabe qué lote fue en qué buque;
+  · la DENSIDAD por cabeza no existe en ninguna parte, ni en el registro ni en
+    los límites. Ese sí era el hueco, y la nota lo señalaba bien;
+  · `journey_welfare_log` tampoco enlaza a un viaje, y su vocabulario
+    (`stop_kind`, `location`) es de paradas en carretera.
+
+**Un estado escrito envejece.** Toda nota de estado de esta cola se vuelve a
+medir contra la base antes de usarse como base de un plan, igual que yo tuve que
+corregir nueve estados míos el 19 de diciembre, todos en la misma dirección:
+reportando como pendiente algo que ya estaba hecho.
