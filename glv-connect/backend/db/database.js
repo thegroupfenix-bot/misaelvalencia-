@@ -3030,6 +3030,17 @@ function seedGos06Catalogs() {
     ["CL","Chile","Chile","Americas","South America",-35.68,-71.54],
     ["PE","Peru","Perú","Americas","South America",-9.19,-75.02],
     ["UY","Uruguay","Uruguay","Americas","South America",-32.52,-55.77],
+    // GOS-518 · Venezuela, pedida por el dueño: «si agrega Venezuela tendremos
+    // a Pequiven como proveedor». Entra con la MISMA región y subregión que sus
+    // vecinos —Americas / South America—, que es lo que el comentario de arriba
+    // exige: una clave de región inventada rompería en silencio la resolución
+    // del perfil sanitario.
+    //
+    // Lo que esto NO le da: perfil sanitario propio. Como los otros 56 países
+    // sin perfil, Venezuela resuelve contra el reglamento base europeo, y desde
+    // GOS-513 la pantalla lo anuncia en rojo en vez de hacerlo pasar por reglas
+    // venezolanas. Cargar los requisitos reales es norma y es dato del dueño.
+    ["VE","Venezuela","Venezuela","Americas","South America",6.42,-66.59],
     ["PY","Paraguay","Paraguay","Americas","South America",-23.44,-58.44],
     ["BO","Bolivia","Bolivia","Americas","South America",-16.29,-63.59],
     ["EC","Ecuador","Ecuador","Americas","South America",-1.83,-78.18],
