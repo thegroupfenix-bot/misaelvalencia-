@@ -447,6 +447,31 @@ function diferencia(d, recibidasUnidades, recibidosKg, rem = null) {
   const laQueManda = contada ? difUnidades : difKg;
   const hay = laQueManda != null && laQueManda !== 0;
 
+  // ─── GOS-511 · LA AUSENCIA DE CONTROL NO PUEDE LEERSE COMO CONTROL ────────
+  //
+  // Nada obliga a poner la cantidad planeada de un despacho: ni el servidor ni
+  // el formulario. Y sin remisión, esa cantidad ES la base de comparación. Con
+  // ella nula, `difKg` sale nulo, `hay` sale false, y el acta reportaba
+  // `hay_diferencia: false` —exactamente lo mismo que un acta donde el peso
+  // cuadró al gramo—.
+  //
+  // O sea que un acta donde NADIE REVISÓ el peso se leía igual que una donde el
+  // peso coincidió. Quien la firma cree que cuadró.
+  //
+  // Y el aviso de abajo lo empeoraba: decía «se comparó contra lo PLANEADO»
+  // cuando no había nada planeado contra qué comparar. Un aviso que afirma una
+  // comparación que no ocurrió es peor que no avisar.
+  //
+  // Esto NO bloquea el acta: si se puede despachar sin cantidad es decisión del
+  // dueño y está preguntada. Lo que hace es que el acta diga la verdad sobre lo
+  // que el sistema hizo y lo que no.
+  //
+  // Importa para la tolerancia de merma: el 5 % del Decreto 1165 se invoca
+  // contra el documento de transporte. Sin cantidad de referencia no hay nada
+  // que invocar, y el acta tiene que decirlo donde se firma, no callarlo.
+  const baseQueManda = contada ? base.units : base.kg;
+  const sinBase = baseQueManda == null;
+
   return {
     medida: d.cargo_measure,
     // Contra qué se comparó, y de dónde salió esa cantidad. Las dos cosas
@@ -455,13 +480,27 @@ function diferencia(d, recibidasUnidades, recibidosKg, rem = null) {
     remission_id: base.remission_id,
     remission_code: base.remission_code,
     fuente_de_la_cantidad: base.fuente_cantidad,
-    ...(base.contra === "PLAN"
+    // El aviso depende de CONTRA QUÉ se comparó, y «contra nada» es un caso
+    // propio: no es una comparación débil, es la falta de comparación.
+    ...(sinBase
+      ? { aviso_comparacion:
+            "Este despacho no tiene remisión NI cantidad planeada, así que lo " +
+            "recibido NO SE COMPARÓ CONTRA NADA: el sistema no revisó este " +
+            (contada ? "conteo" : "peso") + " y no puede decir si falta o " +
+            "sobra. Tampoco se puede invocar la tolerancia de merma, que se " +
+            "mide contra el documento de transporte. Para que esta acta sirva " +
+            "de soporte, registre la cantidad del despacho o emita la remisión." }
+      : base.contra === "PLAN"
       ? { aviso_comparacion:
             "No hay remisión de este despacho, así que lo recibido se comparó " +
             "contra lo PLANEADO. Un faltante medido contra un plan no prueba " +
             "que el transportador haya entregado menos de lo que se le dio: " +
             "emita la remisión antes de que salga el camión." }
       : {}),
+    // La bandera va aparte del aviso porque el aviso es para quien lee y esto
+    // es para quien decide: un tablero que cuente actas «sin diferencia» tiene
+    // que poder descontar las que ni siquiera se revisaron.
+    sin_base_de_comparacion: sinBase,
     despachado_unidades: base.units,
     recibido_unidades: recibidasUnidades,
     diferencia_unidades: difUnidades,

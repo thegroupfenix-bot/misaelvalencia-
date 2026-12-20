@@ -57,7 +57,13 @@ const PENDIENTE = {
   client_name: 'Comprador del Golfo', product: 'Urea granulada',
 };
 
-async function abrir() {
+// GOS-511 · `abrir` recibe el despacho para poder probar el caso SIN cantidad
+// declarada, que es donde la pantalla inventaba un sobrante.
+async function abrir({ pendiente = null } = {}) {
+  // Sin sombrear el de afuera: una `const` del mismo nombre en el cuerpo deja
+  // el valor por omisión en zona muerta temporal, que es un fallo que depende
+  // del motor.
+  const despacho = pendiente ?? PENDIENTE;
   const ctx = await b.newContext({ viewport: { width: 1420, height: 1100 } });
   const enviado = [];
   await ctx.route('**/*', (route) => {
@@ -76,7 +82,7 @@ async function abrir() {
       return json({ ok: true, modules: [
         { code: 'control-tower', name: 'Torre de Control', icon: 'ti-radar' }] });
     }
-    if (p === '/receptions/sin-acta') return json({ ok: true, despachos: [PENDIENTE] });
+    if (p === '/receptions/sin-acta') return json({ ok: true, despachos: [despacho] });
     if (p === '/receptions' && route.request().method() === 'POST') {
       enviado.push(JSON.parse(route.request().postData() || '{}'));
       return json({ ok: true, id: 1, code: 'REC-1' });
@@ -170,3 +176,65 @@ test('lo elegido VIAJA en la petición', async () => {
 });
 
 after(async () => { await b.close(); server.close(); });
+
+// ─── GOS-511 · LA PANTALLA INVENTABA UN SOBRANTE ────────────────────────────
+//
+// Nada obliga a declarar la cantidad del despacho. La pantalla hacía
+// `Number(d.planned_kg)` y `Number(null)` NO es NaN: es CERO. Así que restaba
+// contra cero y mostraba «sobran 30000000 kg» en un despacho de 30.000
+// toneladas sin cantidad declarada —un sobrante que no existe, en el número
+// que decide el reclamo, justo encima del botón de enviar el acta—.
+//
+// Y el mismo nulo se imprimía como «null kg» en la ficha del despacho y en la
+// lista de actas ya levantadas, que es la que se consulta después para
+// sostener un reclamo.
+const SIN_CANTIDAD = {
+  id: 78, code: 'DSP-GLV-2026-0078', cargo_measure: 'PESO',
+  planned_kg: null, cargo_unit_name: 'toneladas',
+  client_name: 'Comprador del Golfo', product: 'Urea granulada',
+};
+
+test('sin cantidad declarada NO escribe «null kg»', async () => {
+  const { ctx, page } = await abrir({ pendiente: SIN_CANTIDAD });
+  try {
+    const texto = await page.locator('body').innerText();
+    assert.ok(!/null\s*kg/i.test(texto),
+      'la pantalla sigue imprimiendo «null kg» donde va la cantidad despachada');
+    assert.equal(await page.locator('[data-sin-cantidad-despachada]').count(), 1,
+      'no dice que la cantidad del despacho no está declarada');
+  } finally { await ctx.close(); }
+});
+
+test('sin cantidad declarada NO inventa un sobrante', async () => {
+  const { ctx, page } = await abrir({ pendiente: SIN_CANTIDAD });
+  try {
+    await page.locator('[data-kg-recibido]').fill('30000000', { timeout: 15000 });
+    await page.waitForTimeout(300);
+
+    const texto = await page.locator('body').innerText();
+    assert.ok(!/sobran/i.test(texto),
+      'sigue mostrando un sobrante contra una cantidad que no existe');
+    assert.ok(!/llegó completo/i.test(texto),
+      'dice que llegó completo sin tener contra qué compararlo');
+    assert.equal(await page.locator('[data-sin-base-de-comparacion]').count(), 1,
+      'no avisa que lo recibido no se comparó contra nada');
+    assert.ok(/tolerancia de merma/i.test(texto),
+      'no dice que la tolerancia no se puede invocar sin base');
+  } finally { await ctx.close(); }
+});
+
+test('CON cantidad declarada la diferencia se sigue mostrando', async () => {
+  // La contraprueba del cambio de arriba: lo que no podía romperse.
+  // 30.000 kg planeados, llegan 28.500: faltan 1.500.
+  const { ctx, page } = await abrir();
+  try {
+    await page.locator('[data-kg-recibido]').fill('28500', { timeout: 15000 });
+    await page.waitForTimeout(300);
+
+    const texto = await page.locator('body').innerText();
+    assert.ok(/faltan\s*1500/i.test(texto),
+      `dejó de mostrar la diferencia con cantidad declarada: ${texto.slice(0, 300)}`);
+    assert.equal(await page.locator('[data-sin-base-de-comparacion]').count(), 0,
+      'avisa «sin comparar» en un despacho que SÍ tiene cantidad');
+  } finally { await ctx.close(); }
+});
