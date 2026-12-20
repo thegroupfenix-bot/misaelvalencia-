@@ -2217,6 +2217,70 @@ db.exec(`
   ('King Abdulaziz Port','SA','SAJED','SEA');
 `);
 
+// ─── GOS-522 · LOS PUERTOS DE VENEZUELA, EGIPTO Y BRASIL ────────────────────
+//
+// Pedidos por el dueño: «los puertos de Venezuela, Egipto, Brasil, todos».
+// Preguntado si cargaba los principales o construía primero la pantalla de
+// alta, contestó: cargue los principales.
+//
+// NO SON «TODOS», Y ESO SE DICE
+//
+// Son los comerciales principales de cada país. Brasil solo tiene del orden de
+// cuarenta puertos públicos; cargar la lista completa de los tres países de
+// memoria sería inventar códigos, y un código de puerto equivocado viaja en un
+// conocimiento de embarque.
+//
+// POR QUÉ NACEN «SIN VERIFICAR»
+//
+// Los códigos son UN/LOCODE y salen de mi conocimiento del estándar, no de la
+// lista oficial descargada. La columna `verified` —el mismo patrón que
+// `reg_density_rules` y `reg_journey_limits` ya usan— deja dicho que NADIE los
+// confirmó contra el texto oficial. Un dato cargado de memoria que se ve igual
+// que uno confirmado es exactamente cómo un error entra a un documento real.
+//
+// Los doce que ya existían también quedan «sin verificar», y con razón: dos se
+// ven mal. Santos estaba como BRSST y el estándar es BRSSZ —corregido abajo,
+// sin riesgo porque no hay ni un viaje que referencie un puerto—; y
+// «King Abdulaziz Port» lleva SAJED, que es Jeddah: el King Abdulaziz está en
+// Dammam (SADMM). Ese NO se toca, porque no sé cuál de los dos quiso decir
+// quien lo sembró, y cambiar el nombre o el código son cosas distintas.
+safeAlter("ALTER TABLE op_ports ADD COLUMN verified INTEGER NOT NULL DEFAULT 0");
+
+// Santos: el estándar es BRSSZ. Se corrige antes de sembrar, o el puerto
+// quedaría dos veces con dos códigos.
+db.prepare("UPDATE op_ports SET locode = 'BRSSZ' WHERE locode = 'BRSST'").run();
+
+db.exec(`
+  INSERT OR IGNORE INTO op_ports (name, country, locode, type) VALUES
+  -- Venezuela
+  ('Puerto de La Guaira','VE','VELAG','SEA'),
+  ('Puerto Cabello','VE','VEPBL','SEA'),
+  ('Puerto de Maracaibo','VE','VEMAR','SEA'),
+  ('Puerto La Cruz','VE','VEPLC','SEA'),
+  ('Puerto de Guanta','VE','VEGUT','SEA'),
+  ('Puerto Ordaz','VE','VEPZO','RIVER'),
+  -- Egipto
+  ('Puerto de Alejandría','EG','EGALY','SEA'),
+  ('Puerto Saíd','EG','EGPSD','SEA'),
+  ('Puerto de Damieta','EG','EGDAM','SEA'),
+  ('Puerto de Suez','EG','EGSUZ','SEA'),
+  ('Ain Sokhna','EG','EGSOK','SEA'),
+  ('El Dekheila','EG','EGEDK','SEA'),
+  -- Brasil
+  ('Puerto de Paranaguá','BR','BRPNG','SEA'),
+  ('Puerto de Rio Grande','BR','BRRIG','SEA'),
+  ('Puerto de Río de Janeiro','BR','BRRIO','SEA'),
+  ('Puerto de Vitória','BR','BRVIX','SEA'),
+  ('Puerto de Salvador','BR','BRSSA','SEA'),
+  ('Puerto de Suape','BR','BRSUA','SEA'),
+  ('Puerto de São Luís (Itaqui)','BR','BRSLZ','SEA'),
+  ('Puerto de Fortaleza','BR','BRFOR','SEA'),
+  ('Puerto de Pecém','BR','BRPEC','SEA'),
+  ('Puerto de Itajaí','BR','BRITJ','SEA'),
+  ('Puerto de São Francisco do Sul','BR','BRSFS','SEA'),
+  ('Puerto de Manaos','BR','BRMAO','RIVER');
+`);
+
 // Add logistics_op_id to tasks (idempotent)
 safeAlter("ALTER TABLE tasks ADD COLUMN logistics_op_id INTEGER REFERENCES logistics_ops(id)");
 
