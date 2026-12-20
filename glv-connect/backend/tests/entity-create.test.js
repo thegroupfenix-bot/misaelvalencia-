@@ -52,9 +52,9 @@ test("se crea un despacho y recibe consecutivo del sistema", () => {
 test("el consecutivo lo genera el sistema, no el cliente", () => {
   // Un código que viene del cuerpo de la petición lo puede repetir cualquiera.
   const a = ec.createDispatch({ carrier_name: "T", vehicle_plate: "X1",
-    origin: "A", destination: "B" }, USER);
+    origin: "A", destination: "B", planned_kg: 1000 }, USER);
   const b = ec.createDispatch({ carrier_name: "T", vehicle_plate: "X2",
-    origin: "A", destination: "B" }, USER);
+    origin: "A", destination: "B", planned_kg: 1000 }, USER);
   assert.notEqual(a.dispatch_code, b.dispatch_code);
 
   const na = Number(a.dispatch_code.split("-").pop());
@@ -78,7 +78,7 @@ test("un peso negativo se rechaza con el nombre del campo", () => {
 
 test("un número que no es número se rechaza antes de llegar a la base", () => {
   const r = ec.createDispatch({ carrier_name: "T", vehicle_plate: "X",
-    origin: "A", destination: "B", freight_value: "mucho" }, USER);
+    origin: "A", destination: "B", freight_value: "mucho", planned_kg: 1000 }, USER);
   assert.equal(r.error, "NO_ES_NUMERO");
   assert.equal(r.field, "freight_value");
 });
@@ -111,7 +111,7 @@ test("un anticipo igual al flete sí se permite", () => {
 
 test("una novedad se ata a un despacho que existe", () => {
   const d = ec.createDispatch({ carrier_name: "T", vehicle_plate: "N1",
-    origin: "A", destination: "B" }, USER);
+    origin: "A", destination: "B", planned_kg: 1000 }, USER);
   const r = ec.createIssue({ dispatch_id: d.id, issue_type: "FALTANTE",
     detected_at: "2026-12-07", quantity_kg: 120 }, USER);
   assert.equal(r.ok, true, JSON.stringify(r));

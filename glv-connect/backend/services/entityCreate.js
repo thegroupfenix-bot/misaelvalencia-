@@ -131,6 +131,10 @@ const { numeroAmbiguo } = require("../utils/cifras");
 // managementCore no importan este archivo.
 const listas = require("../utils/listas");
 const CT = require("./controlTower");
+// GOS-519 · La facultad para despachar sin cantidad, del mismo motor que
+// usan los excesos de contrato: una segunda forma de preguntar «¿puede?» es
+// cómo se abre una puerta sin que nadie la vigile.
+const authority = require("./authority");
 const MG = require("./managementCore");
 
 // Un número que debe ser positivo. Devuelve el error, no el valor, para que
@@ -269,6 +273,69 @@ function createDispatch(b = {}, userId = null) {
                      "que llegó, que es para lo que se cuenta." };
   }
 
+  // ─── GOS-519 · LA CANTIDAD ES OBLIGATORIA PARA SALIR ──────────────────────
+  //
+  // Respuesta del dueño a la P76: «el despacho debe agregarse para salir, pero
+  // debemos tener contingencias; algo de última hora podrá agregarse si es
+  // autorizado y se agrega la autorización soporte».
+  //
+  // LA ASIMETRÍA QUE ESTO CORRIGE
+  //
+  // La carga CONTADA ya exigía su número —el bloque de arriba, desde GOS-59— y
+  // la carga por PESO no exigía nada. El mismo despacho, medido de otra forma,
+  // tenía dos exigencias distintas sin que nadie lo hubiera decidido.
+  //
+  // Y sin cantidad no hay control de merma: el acta compara contra ella, y sin
+  // base el 5 % del Decreto 1165 no se puede invocar porque se mide contra el
+  // documento de transporte. GOS-511 hizo que el acta DIJERA que no comparó;
+  // esto evita que llegue a esa situación.
+  //
+  // LA CONTINGENCIA, Y POR QUÉ NO ES UNA CASILLA
+  //
+  // Se exige facultad —la misma lista y el mismo mecanismo que GOS-505 usa para
+  // los excesos de contrato, no una inventada acá— y motivo escrito. Se guarda
+  // CUÁL facultad valió y CUÁNDO: una persona puede perderla mañana, y el
+  // despacho tiene que seguir diciendo con cuál salió.
+  //
+  // El alcance es `control-tower`, no `spa`: quien autoriza un despacho de
+  // patio no es necesariamente quien autoriza un exceso de contrato, y darle
+  // uno por el otro sería ampliar una facultad sin que nadie lo decidiera.
+  let contingencia = null;
+  if (medida.value === "PESO" && !(Number(b.planned_kg) > 0)) {
+    const motivo = String(b.sin_cantidad_motivo ?? "").trim();
+    if (motivo.length < 10) {
+      return { ok: false, error: "CANTIDAD_REQUERIDA",
+               detail: "Un despacho necesita la cantidad planeada para salir: " +
+                       "es contra lo que el acta compara lo recibido, y sin " +
+                       "ella no hay tolerancia de merma que invocar —se mide " +
+                       "contra el documento de transporte—.\n\n" +
+                       "Si es un caso de última hora, puede salir sin ella con " +
+                       "AUTORIZACIÓN: escriba el motivo en " +
+                       "`sin_cantidad_motivo`, con algo más que una palabra, y " +
+                       "hágalo con una cuenta que tenga la facultad." };
+    }
+    let facultad = null;
+    for (const f of ["COORDINADOR", "JEFE_AREA", "AUTORIZA_EXCEPCION", "DIRECCION"]) {
+      if (authority.canAuthorize({ userId, authorityCode: f,
+                                   scope: "control-tower" }).ok) {
+        facultad = f;
+        break;
+      }
+    }
+    if (!facultad) {
+      return { ok: false, error: "SIN_FACULTAD_PARA_DESPACHAR_SIN_CANTIDAD",
+               facultades: ["COORDINADOR", "JEFE_AREA", "AUTORIZA_EXCEPCION", "DIRECCION"],
+               alcance_requerido: "control-tower",
+               detail: "Despachar sin cantidad planeada es una excepción y " +
+                       "necesita una de estas facultades concedidas SOBRE la " +
+                       "torre de control: coordinador, jefe de área, autorizado " +
+                       "para excepciones o dirección. El motivo está escrito; " +
+                       "lo que falta es quién responde por la excepción." };
+    }
+    contingencia = { por: userId ?? null, facultad, motivo,
+                     en: new Date().toISOString() };
+  }
+
   const info = insertar("ct_dispatches", {
     dispatch_code: code, carrier_name: b.carrier_name, carrier_id: b.carrier_id,
     vehicle_plate: b.vehicle_plate, trailer_plate: b.trailer_plate,
@@ -278,6 +345,12 @@ function createDispatch(b = {}, userId = null) {
     cargo_measure: medida.value, planned_units: b.planned_units ?? null,
     cargo_unit_name: b.cargo_unit_name ?? null,
     planned_kg: b.planned_kg, freight_value: b.freight_value,
+    // GOS-519 · La autorización soporte, si el despacho salió sin cantidad.
+    // Nula cuando salió con ella, que es el caso normal.
+    sin_cantidad_por: contingencia?.por ?? null,
+    sin_cantidad_facultad: contingencia?.facultad ?? null,
+    sin_cantidad_motivo: contingencia?.motivo ?? null,
+    sin_cantidad_en: contingencia?.en ?? null,
     freight_currency: b.freight_currency || "COP",
     sicetac_minimum: b.sicetac_minimum, operation_id: b.operation_id,
     created_by: userId,
@@ -971,7 +1044,62 @@ function createLot(b = {}, userId = null) {
     // a su manera.
     b.avg_weight_kg = Math.round((totalDado / head) * 100) / 100;
   }
+  // ─── GOS-521 · EL VIAJE DEL LOTE, Y QUÉ BUQUE LO LLEVA ────────────────────
+  //
+  // Respuesta del dueño a la P77: «buque fletado de pie con espacio en buques
+  // especializados, vivos, despiertos, comiendo y tomando agua; son buques
+  // especializados». Fletado ⇒ `vessel_voyages`.
+  //
+  // El viaje es OPCIONAL: un lote nace en finca y se embarca después, así que
+  // exigirlo al crearlo impediría registrarlo cuando todavía no hay buque.
+  // Pero si se declara, tiene que EXISTIR: un identificador de viaje inventado
+  // es peor que ninguno, porque parece trazabilidad y no lo es.
+  //
+  // AVISA Y NO BLOQUEA cuando el buque no es especializado, y la diferencia es
+  // deliberada. El dueño dijo que son buques especializados y es importante;
+  // pero bloquear impediría registrar un lote cuyo buque todavía no está dado
+  // de alta con su tipo, y eso empujaría a no registrarlo —que es peor que
+  // registrarlo con un aviso—. Queda preguntado si debe bloquear.
+  let avisoBuque = null;
+  if (b.voyage_id !== undefined && b.voyage_id !== null && b.voyage_id !== "") {
+    // ─── EL VIAJE SE ACOTA POR LA EMPRESA DE SU FLETAMENTO ──────────────────
+    //
+    // `vessel_voyages` no lleva `organization_id`: cuelga de `charter_fixtures`,
+    // que sí lo lleva. Mi primera versión consultaba el viaje SOLO por id, y
+    // dos detectoras lo atraparon —«ninguna consulta por id sobre una tabla
+    // acotada se salva solo por el vecindario»—.
+    //
+    // Tenían razón y el defecto era real: un lote de una empresa habría podido
+    // atarse al buque de OTRA, y la existencia misma de ese viaje es
+    // información que no le corresponde. El `JOIN` al fletamento es lo que lo
+    // impide, y es el mismo patrón que usa el resto del módulo de fletamento.
+    const empresaDelLote = organizacionDeUsuario(userId);
+    const v = db.prepare(`SELECT v.id, ve.vessel_name, ve.vessel_type
+      FROM vessel_voyages v
+      JOIN charter_fixtures cf ON cf.id = v.fixture_id
+      LEFT JOIN vessels ve ON ve.id = v.vessel_id
+      WHERE v.id = ? AND cf.organization_id = ?`)
+      .get(Number(b.voyage_id), empresaDelLote);
+    if (!v) {
+      return { ok: false, error: "VIAJE_NO_EXISTE", voyage_id: b.voyage_id,
+               detail: "Ese viaje no existe. Un lote atado a un viaje inventado " +
+                       "parece trazabilidad y no lo es: el día que haya que " +
+                       "atribuir una mortalidad, no se sabría a cuál buque." };
+    }
+    if (v.vessel_type && v.vessel_type !== "LIVESTOCK_CARRIER") {
+      avisoBuque = {
+        tipo: "BUQUE_NO_ESPECIALIZADO",
+        vessel_name: v.vessel_name, vessel_type: v.vessel_type,
+        detail: `El buque de ese viaje está registrado como ${v.vessel_type}, ` +
+                `no como transporte especializado de ganado. Los animales en ` +
+                `pie viajan de pie, con espacio, despiertos, comiendo y ` +
+                `tomando agua: eso exige un buque ganadero. Se registra el ` +
+                `lote, pero quede dicho.` };
+    }
+  }
+
   const info = insertar("animal_lots", {
+    voyage_id: b.voyage_id || null,
     lot_code: code, species_code: b.species_code, head_count: head,
     avg_weight_kg: b.avg_weight_kg, total_weight_kg: total,
     origin_country: b.origin_country, origin_farm: b.origin_farm,
@@ -984,7 +1112,10 @@ function createLot(b = {}, userId = null) {
     // dictamen veterinario y la mortalidad.
     organization_id: organizacionDeUsuario(userId) });
 
-  return { ok: true, id: info.lastInsertRowid, lot_code: code };
+  // GOS-521 · El aviso del buque viaja CON la respuesta: guardarlo solo en
+  // auditoría sirve para explicar lo que pasó, no para evitarlo.
+  return { ok: true, id: info.lastInsertRowid, lot_code: code,
+           ...(avisoBuque ? { aviso: avisoBuque } : {}) };
 }
 
 // ─── Sistema de gestión ──────────────────────────────────────────────────────

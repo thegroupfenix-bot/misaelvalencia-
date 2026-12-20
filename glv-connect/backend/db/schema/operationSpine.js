@@ -119,6 +119,25 @@ module.exports = function operationSpineSchema(db, safeAlter) {
   safeAlter("ALTER TABLE loading_orders ADD COLUMN operation_id INTEGER REFERENCES operations_spine(id)");
   safeAlter("ALTER TABLE truck_visits   ADD COLUMN operation_id INTEGER REFERENCES operations_spine(id)");
   safeAlter("ALTER TABLE animal_lots    ADD COLUMN operation_id INTEGER REFERENCES operations_spine(id)");
+  // ─── GOS-521 · EL LOTE SABE EN QUÉ BUQUE VIAJÓ ────────────────────────────
+  //
+  // Respuesta del dueño a la P77 —cuál de las tres tablas de viaje es «el
+  // viaje» para animales en pie—: «buque fletado de pie con espacio en buques
+  // especializados, vivos, despiertos, comiendo y tomando agua; son buques
+  // especializados».
+  //
+  // Fletado ⇒ `vessel_voyages`, que es el viaje del mundo del fletamento y
+  // cuelga de `charter_fixtures`. No `logistics_voyages`, que es el de línea
+  // regular con reserva.
+  //
+  // QUÉ FALTABA, MEDIDO
+  //
+  // `animal_lots` tenía `operation_id` y ningún enlace al viaje. Con varios
+  // viajes en una misma operación —lo normal en un embarque grande— no se podía
+  // saber qué lote fue en qué buque, y por lo tanto tampoco a QUÉ VIAJE
+  // atribuir una mortalidad. El dueño lo dijo con otras palabras al contestar:
+  // el comprador paga lo que llega vivo.
+  safeAlter("ALTER TABLE animal_lots    ADD COLUMN voyage_id INTEGER REFERENCES vessel_voyages(id)");
   safeAlter("ALTER TABLE weight_tickets ADD COLUMN operation_id INTEGER REFERENCES operations_spine(id)");
   safeAlter("ALTER TABLE tariff_settlements ADD COLUMN operation_id INTEGER REFERENCES operations_spine(id)");
   safeAlter("ALTER TABLE fe_documents   ADD COLUMN operation_id INTEGER REFERENCES operations_spine(id)");

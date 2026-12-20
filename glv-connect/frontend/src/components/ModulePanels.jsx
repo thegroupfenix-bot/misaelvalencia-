@@ -84,8 +84,44 @@ import { Remision } from "./Remision.jsx";
 //
 // 4 · EL AVISO DE MAGNITUD SE MUESTRA AL ABRIR. Hasta hoy solo se guardaba en
 //     auditoría, que sirve para explicar lo que pasó y no para evitarlo.
+// GOS-520 · Las opciones de país del esqueleto. Fuera del componente —no
+// dentro— porque un componente declarado en el render se remonta en cada tecla
+// y destruye el campo, que es el defecto que GOS-516 cerró y que una detectora
+// ahora vigila.
+//
+// `null` mientras carga y `[]` si falló se distinguen a propósito: un
+// desplegable vacío y mudo hace pensar que no hay países.
+function opcionesDePaisSpine(paises) {
+  if (paises === null || paises === undefined) {
+    return <option value="">Cargando países…</option>;
+  }
+  const lista = Array.isArray(paises) ? paises : (paises.countries || []);
+  if (!lista.length) {
+    return <option value="">No se pudo cargar el catálogo de países</option>;
+  }
+  return [
+    // El país es OPCIONAL en el esqueleto: no toda operación tiene los dos
+    // lados desde el principio, así que «sin definir» tiene que poder elegirse.
+    <option key="" value="">— sin definir —</option>,
+    ...lista.map((c) => (
+      <option key={c.code} value={c.code}>{c.name_es || c.name}</option>
+    )),
+  ];
+}
+
 function AbrirOperacion({ onAbierta }) {
   const tipos = useDatos("/operations-spine/kinds");
+  // ─── GOS-520 · LOS PAÍSES, DEL CATÁLOGO ───────────────────────────────────
+  //
+  // Esto era un campo de TEXTO LIBRE para origen y destino. «Qatar», «QA»,
+  // «qatar» y «Katar» entraban como cuatro países distintos, y ninguno servía
+  // para nada: lo que conecta un destino con sus requisitos sanitarios es el
+  // catálogo, y un texto escrito a mano no está en él.
+  //
+  // Desde GOS-520 el servicio los valida, así que sin desplegable la pantalla
+  // solo produciría rechazos. Las dos mitades van juntas o ninguna sirve: es
+  // la misma corrección que GOS-517 hizo en la cotización.
+  const paises = useDatos("/clients/catalog/countries");
   const [abriendo, setAbriendo] = useState(false);
   const [f, setF] = useState({ operationKind: "", clientName: "", product: "",
                                quantity: "", uom: "", originCountry: "",
@@ -176,10 +212,20 @@ function AbrirOperacion({ onAbierta }) {
           <input style={inputEstilo} value={f.uom} disabled={obrando}
                  onChange={set("uom")} />
         </Field>
-        <Field label="Origen"><input style={inputEstilo} value={f.originCountry}
-               disabled={obrando} onChange={set("originCountry")} /></Field>
-        <Field label="Destino"><input style={inputEstilo} value={f.destinationCountry}
-               disabled={obrando} onChange={set("destinationCountry")} /></Field>
+        {/* GOS-520 · Del catálogo, no texto libre: el servicio los valida y un
+            país escrito a mano no está en él. */}
+        <Field label="Origen">
+          <select style={inputEstilo} value={f.originCountry} data-origen
+                  disabled={obrando} onChange={set("originCountry")}>
+            {opcionesDePaisSpine(paises.datos)}
+          </select>
+        </Field>
+        <Field label="Destino">
+          <select style={inputEstilo} value={f.destinationCountry} data-destino
+                  disabled={obrando} onChange={set("destinationCountry")}>
+            {opcionesDePaisSpine(paises.datos)}
+          </select>
+        </Field>
         <Field label="Incoterm"><input style={inputEstilo} value={f.incoterm}
                disabled={obrando} onChange={set("incoterm")} /></Field>
       </div>
