@@ -1044,7 +1044,62 @@ function createLot(b = {}, userId = null) {
     // a su manera.
     b.avg_weight_kg = Math.round((totalDado / head) * 100) / 100;
   }
+  // ─── GOS-521 · EL VIAJE DEL LOTE, Y QUÉ BUQUE LO LLEVA ────────────────────
+  //
+  // Respuesta del dueño a la P77: «buque fletado de pie con espacio en buques
+  // especializados, vivos, despiertos, comiendo y tomando agua; son buques
+  // especializados». Fletado ⇒ `vessel_voyages`.
+  //
+  // El viaje es OPCIONAL: un lote nace en finca y se embarca después, así que
+  // exigirlo al crearlo impediría registrarlo cuando todavía no hay buque.
+  // Pero si se declara, tiene que EXISTIR: un identificador de viaje inventado
+  // es peor que ninguno, porque parece trazabilidad y no lo es.
+  //
+  // AVISA Y NO BLOQUEA cuando el buque no es especializado, y la diferencia es
+  // deliberada. El dueño dijo que son buques especializados y es importante;
+  // pero bloquear impediría registrar un lote cuyo buque todavía no está dado
+  // de alta con su tipo, y eso empujaría a no registrarlo —que es peor que
+  // registrarlo con un aviso—. Queda preguntado si debe bloquear.
+  let avisoBuque = null;
+  if (b.voyage_id !== undefined && b.voyage_id !== null && b.voyage_id !== "") {
+    // ─── EL VIAJE SE ACOTA POR LA EMPRESA DE SU FLETAMENTO ──────────────────
+    //
+    // `vessel_voyages` no lleva `organization_id`: cuelga de `charter_fixtures`,
+    // que sí lo lleva. Mi primera versión consultaba el viaje SOLO por id, y
+    // dos detectoras lo atraparon —«ninguna consulta por id sobre una tabla
+    // acotada se salva solo por el vecindario»—.
+    //
+    // Tenían razón y el defecto era real: un lote de una empresa habría podido
+    // atarse al buque de OTRA, y la existencia misma de ese viaje es
+    // información que no le corresponde. El `JOIN` al fletamento es lo que lo
+    // impide, y es el mismo patrón que usa el resto del módulo de fletamento.
+    const empresaDelLote = organizacionDeUsuario(userId);
+    const v = db.prepare(`SELECT v.id, ve.vessel_name, ve.vessel_type
+      FROM vessel_voyages v
+      JOIN charter_fixtures cf ON cf.id = v.fixture_id
+      LEFT JOIN vessels ve ON ve.id = v.vessel_id
+      WHERE v.id = ? AND cf.organization_id = ?`)
+      .get(Number(b.voyage_id), empresaDelLote);
+    if (!v) {
+      return { ok: false, error: "VIAJE_NO_EXISTE", voyage_id: b.voyage_id,
+               detail: "Ese viaje no existe. Un lote atado a un viaje inventado " +
+                       "parece trazabilidad y no lo es: el día que haya que " +
+                       "atribuir una mortalidad, no se sabría a cuál buque." };
+    }
+    if (v.vessel_type && v.vessel_type !== "LIVESTOCK_CARRIER") {
+      avisoBuque = {
+        tipo: "BUQUE_NO_ESPECIALIZADO",
+        vessel_name: v.vessel_name, vessel_type: v.vessel_type,
+        detail: `El buque de ese viaje está registrado como ${v.vessel_type}, ` +
+                `no como transporte especializado de ganado. Los animales en ` +
+                `pie viajan de pie, con espacio, despiertos, comiendo y ` +
+                `tomando agua: eso exige un buque ganadero. Se registra el ` +
+                `lote, pero quede dicho.` };
+    }
+  }
+
   const info = insertar("animal_lots", {
+    voyage_id: b.voyage_id || null,
     lot_code: code, species_code: b.species_code, head_count: head,
     avg_weight_kg: b.avg_weight_kg, total_weight_kg: total,
     origin_country: b.origin_country, origin_farm: b.origin_farm,
@@ -1057,7 +1112,10 @@ function createLot(b = {}, userId = null) {
     // dictamen veterinario y la mortalidad.
     organization_id: organizacionDeUsuario(userId) });
 
-  return { ok: true, id: info.lastInsertRowid, lot_code: code };
+  // GOS-521 · El aviso del buque viaja CON la respuesta: guardarlo solo en
+  // auditoría sirve para explicar lo que pasó, no para evitarlo.
+  return { ok: true, id: info.lastInsertRowid, lot_code: code,
+           ...(avisoBuque ? { aviso: avisoBuque } : {}) };
 }
 
 // ─── Sistema de gestión ──────────────────────────────────────────────────────
