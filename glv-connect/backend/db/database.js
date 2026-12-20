@@ -726,6 +726,47 @@ db.exec(`
   );
 `);
 
+// ─── GOS-523 · LOS REGISTROS RECHAZADOS DEJAN RASTRO ────────────────────────
+//
+// EL CASO REAL QUE TRAE ESTA TABLA A EXISTIR
+//
+// El dueño buscó en GOS un cliente que se había registrado en el sitio el 21 de
+// noviembre —GLV-CL-2026-000007, PROIMEX— y no estaba. Lo descubrió UN MES
+// DESPUÉS, por casualidad, porque fue a buscarlo.
+//
+// La ruta de entrada exige un secreto de puente de 32 caracteres en una
+// cabecera. Sin secreto configurado, o con uno que no coincide, responde 401 y
+// descarta el registro ANTES de tocar la base. Eso está bien: es la puerta.
+//
+// Lo que estaba mal es que el rechazo NO QUEDABA EN NINGUNA PARTE. El sitio
+// cree que lo envió, GOS nunca lo recibió, y nadie se entera. Un formulario que
+// el cliente llenó —con su NIT, su representante, sus productos— desaparece sin
+// que exista una sola fila que diga que pasó.
+//
+// Es el mismo defecto de GOS-511 y GOS-513 en otro módulo: la ausencia de algo
+// presentada como si no hubiera pasado nada.
+//
+// QUÉ GUARDA, Y QUÉ NO
+//
+// NO guarda el cuerpo. En el momento del rechazo todavía no se ha leído ni
+// validado, y puede traer datos personales de alguien que ni siquiera es
+// cliente: almacenarlos sería crear un depósito de PII sin consentimiento,
+// alimentado por cualquiera que golpee la ruta.
+//
+// Guarda lo que permite DARSE CUENTA —cuándo, desde dónde y por qué se
+// rechazó—, que es lo único que faltaba para que el dueño no perdiera un mes.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS kyc_intake_rejections (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    rejected_at TEXT    NOT NULL DEFAULT (datetime('now')),
+    reason      TEXT    NOT NULL,
+    ip_address  TEXT,
+    user_agent  TEXT
+  );
+`);
+db.exec(`CREATE INDEX IF NOT EXISTS idx_kyc_rej_fecha
+         ON kyc_intake_rejections(rejected_at)`);
+
 // ─── Client Documents table (GOS-04) ─────────────────────────────────────────
 db.exec(`
   CREATE TABLE IF NOT EXISTS client_documents (
@@ -1458,6 +1499,32 @@ db.exec(`
   INSERT OR IGNORE INTO glv_code_sequences(entity_code, last_seq) VALUES ('GLV-US', 0);
   INSERT OR IGNORE INTO glv_code_sequences(entity_code, last_seq) VALUES ('GLV-BR', 0);
 `);
+
+// ─── GOS-524 · EL PISO DE LA SERIE COLOMBIANA, PEDIDO POR EL DUEÑO ──────────
+//
+// «GLV-CO-CLI-2026-01107 es el que quiero que quede registrado para el cliente
+// SOCIEDAD COMERCIALIZADORA PROIMEX S.A.»
+//
+// La serie estaba en cero, así que el primer cliente aprobado habría salido
+// 00001. Se sube el piso a 1106 para que el SIGUIENTE sea 01107.
+//
+// POR QUÉ ES UN PISO Y NO UNA ASIGNACIÓN
+//
+// Asignarle el número a un cliente concreto desde la siembra sería escribir en
+// la base de producción desde el código, a ciegas: acá no está ese cliente —la
+// base de este contenedor es efímera— y el día que alguien corra esto contra
+// otra base le pondría el número a quien no es.
+//
+// El piso es honesto: dice desde dónde cuenta la serie, y QUIÉN se lleva el
+// 01107 lo decide quien apruebe primero. Queda dicho al dueño que apruebe a
+// PROIMEX antes que a nadie más.
+//
+// `MAX` y no asignación directa: si la serie ya pasó de 1106 —porque el
+// servidor lleva tiempo andando— bajarla repartiría códigos YA USADOS, y
+// `glv_code_permanent` es único: el alta siguiente fallaría. Un piso solo
+// empuja hacia arriba.
+db.prepare(`UPDATE glv_code_sequences SET last_seq = MAX(last_seq, 1106)
+  WHERE entity_code = 'GLV-CO'`).run();
 
 // ─── Migration: clear plaintext PII from clients inserted via WEB_KYC ────────
 // PII fields (company, representative, email, phone, tax_id) must reside only in
@@ -2207,7 +2274,7 @@ db.exec(`
   ('Puerto de Rosario','AR','ARROS','SEA'),
   ('Puerto de Shanghai','CN','CNSGH','SEA'),
   ('Puerto de Rotterdam','NL','NLRTM','SEA'),
-  ('Puerto de Santos','BR','BRSST','SEA'),
+  ('Puerto de Santos','BR','BRSSZ','SEA'),
   ('Puerto de Callao','PE','PECLL','SEA'),
   ('Puerto de Valparaíso','CL','CLVAP','SEA'),
   ('Puerto de Cartagena','CO','COCTG','SEA'),
@@ -2216,6 +2283,128 @@ db.exec(`
   ('Jebel Ali Port','AE','AEJEA','SEA'),
   ('King Abdulaziz Port','SA','SAJED','SEA');
 `);
+
+// ─── GOS-522 · LOS PUERTOS DE VENEZUELA, EGIPTO Y BRASIL ────────────────────
+//
+// Pedidos por el dueño: «los puertos de Venezuela, Egipto, Brasil, todos».
+// Preguntado si cargaba los principales o construía primero la pantalla de
+// alta, contestó: cargue los principales.
+//
+// NO SON «TODOS», Y ESO SE DICE
+//
+// Son los comerciales principales de cada país. Brasil solo tiene del orden de
+// cuarenta puertos públicos; cargar la lista completa de los tres países de
+// memoria sería inventar códigos, y un código de puerto equivocado viaja en un
+// conocimiento de embarque.
+//
+// POR QUÉ NACEN «SIN VERIFICAR»
+//
+// Los códigos son UN/LOCODE y salen de mi conocimiento del estándar, no de la
+// lista oficial descargada. La columna `verified` —el mismo patrón que
+// `reg_density_rules` y `reg_journey_limits` ya usan— deja dicho que NADIE los
+// confirmó contra el texto oficial. Un dato cargado de memoria que se ve igual
+// que uno confirmado es exactamente cómo un error entra a un documento real.
+//
+// Los doce que ya existían también quedan «sin verificar», y con razón: dos se
+// ven mal. Santos estaba como BRSST y el estándar es BRSSZ —corregido abajo,
+// sin riesgo porque no hay ni un viaje que referencie un puerto—; y
+// «King Abdulaziz Port» lleva SAJED, que es Jeddah: el King Abdulaziz está en
+// Dammam (SADMM). Ese NO se toca, porque no sé cuál de los dos quiso decir
+// quien lo sembró, y cambiar el nombre o el código son cosas distintas.
+safeAlter("ALTER TABLE op_ports ADD COLUMN verified INTEGER NOT NULL DEFAULT 0");
+
+// ─── Santos: el estándar es BRSSZ, y la corrección TIENE que ser idempotente ─
+//
+// Mi primera versión era un `UPDATE … WHERE locode='BRSST'` a secas, y TUMBABA
+// EL SERVIDOR EN EL SEGUNDO ARRANQUE. La siembra de arriba volvía a insertar
+// BRSST —ya no existía, así que `INSERT OR IGNORE` lo creaba de nuevo— y el
+// `UPDATE` chocaba contra el único de BRSSZ.
+//
+// La siembra ya trae el código correcto, así que una base nueva nunca ve BRSST.
+// Lo de abajo es solo para las bases que YA lo tienen: si además existe el
+// nuevo, el viejo es un duplicado y se borra; si no, se renombra.
+db.prepare(`DELETE FROM op_ports WHERE locode = 'BRSST'
+  AND EXISTS (SELECT 1 FROM op_ports WHERE locode = 'BRSSZ')`).run();
+db.prepare("UPDATE op_ports SET locode = 'BRSSZ' WHERE locode = 'BRSST'").run();
+
+db.exec(`
+  INSERT OR IGNORE INTO op_ports (name, country, locode, type) VALUES
+  -- Venezuela
+  ('Puerto de La Guaira','VE','VELAG','SEA'),
+  ('Puerto Cabello','VE','VEPBL','SEA'),
+  ('Puerto de Maracaibo','VE','VEMAR','SEA'),
+  ('Puerto La Cruz','VE','VEPLC','SEA'),
+  ('Puerto de Guanta','VE','VEGUT','SEA'),
+  ('Puerto Ordaz','VE','VEPZO','RIVER'),
+  -- Egipto
+  ('Puerto de Alejandría','EG','EGALY','SEA'),
+  ('Puerto Saíd','EG','EGPSD','SEA'),
+  ('Puerto de Damieta','EG','EGDAM','SEA'),
+  ('Puerto de Suez','EG','EGSUZ','SEA'),
+  ('Ain Sokhna','EG','EGSOK','SEA'),
+  ('El Dekheila','EG','EGEDK','SEA'),
+  -- Brasil
+  ('Puerto de Paranaguá','BR','BRPNG','SEA'),
+  ('Puerto de Rio Grande','BR','BRRIG','SEA'),
+  ('Puerto de Río de Janeiro','BR','BRRIO','SEA'),
+  ('Puerto de Vitória','BR','BRVIX','SEA'),
+  ('Puerto de Salvador','BR','BRSSA','SEA'),
+  ('Puerto de Suape','BR','BRSUA','SEA'),
+  ('Puerto de São Luís (Itaqui)','BR','BRSLZ','SEA'),
+  ('Puerto de Fortaleza','BR','BRFOR','SEA'),
+  ('Puerto de Pecém','BR','BRPEC','SEA'),
+  ('Puerto de Itajaí','BR','BRITJ','SEA'),
+  ('Puerto de São Francisco do Sul','BR','BRSFS','SEA'),
+  ('Puerto de Manaos','BR','BRMAO','RIVER');
+`);
+
+// ─── GOS-522c · TRES SIEMBRAS QUE CRECÍAN EN CADA REINICIO ──────────────────
+//
+// Lo encontró la prueba `la-siembra-sobrevive-al-reinicio`, escrita para
+// atrapar un defecto MÍO —la corrección de Santos tumbaba el servidor en el
+// segundo arranque— y que de paso destapó éste, que ya existía: la base crecía
+// VEINTIDÓS FILAS EN CADA ARRANQUE.
+//
+//   logistics_task_templates  +14
+//   charter_parties            +7
+//   rt_concepts                +1
+//
+// Las tres usan `INSERT OR IGNORE`, y ahí está el engaño: OR IGNORE solo salta
+// la fila cuando CHOCA CONTRA UNA RESTRICCIÓN ÚNICA. Sin índice único no hay
+// contra qué chocar, así que inserta de nuevo, calladamente, cada vez.
+//
+// La peor de las tres es la de plantillas de tareas: duplicadas, una operación
+// recibiría su lista de tareas dos veces, luego tres, luego cuatro. No es que
+// la base engorde: es que el trabajo se multiplica solo.
+//
+// Primero se borran los duplicados que ya haya —se conserva el de menor id, que
+// es el original— y después se crea el índice. En ese orden, porque crear el
+// índice sobre una tabla con duplicados falla y tumbaría el arranque.
+for (const [tabla, llave] of [
+  ["logistics_task_templates", "trigger_status, title"],
+  ["charter_parties",          "name, type"],
+  ["rt_concepts",              "code, organization_id"],
+]) {
+  try {
+    db.prepare(`DELETE FROM ${tabla} WHERE id NOT IN (
+      SELECT MIN(id) FROM ${tabla} GROUP BY ${llave})`).run();
+    db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_${tabla}_unico
+             ON ${tabla}(${llave})`);
+  } catch (e) {
+    // Una siembra que no se puede desduplicar no debe impedir que el servidor
+    // arranque: se queda como estaba y se arregla en el arranque siguiente.
+    //
+    // «No existe la tabla» NO se avisa, y no es por comodidad: dos de las tres
+    // se crean MÁS ABAJO en este mismo archivo, así que en el PRIMER arranque
+    // todavía no están. Ahí no hay nada que desduplicar —la tabla nace vacía— y
+    // desde el segundo arranque el índice se crea antes de que la siembra
+    // vuelva a insertar. Avisarlo sería alarmar por lo que funciona, y un aviso
+    // que sale siempre se aprende a ignorar.
+    if (!/no such table/i.test(e.message)) {
+      console.warn(`[siembra] no se pudo hacer única ${tabla}: ${e.message}`);
+    }
+  }
+}
 
 // Add logistics_op_id to tasks (idempotent)
 safeAlter("ALTER TABLE tasks ADD COLUMN logistics_op_id INTEGER REFERENCES logistics_ops(id)");

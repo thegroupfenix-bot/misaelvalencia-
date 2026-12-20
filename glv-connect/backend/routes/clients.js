@@ -55,7 +55,32 @@ function kycBridgeAuth(req, res, next) {
   const provided = req.headers["x-glv-bridge-key"];
   const ok = secret.length >= 32 && typeof provided === "string" &&
     crypto.timingSafeEqual(sha256(secret), sha256(provided));
-  if (!ok) return res.status(401).json({ error: "No autorizado." });
+  if (!ok) {
+    // ─── GOS-523 · UN RECHAZO QUE NO DEJA RASTRO ES UN CLIENTE PERDIDO ──────
+    //
+    // El dueño buscó en GOS un cliente registrado en el sitio el 21 de
+    // noviembre y no estaba. Lo descubrió UN MES DESPUÉS, porque fue a
+    // buscarlo. El 401 estaba bien —es la puerta—; lo que faltaba es que
+    // quedara dicho en alguna parte.
+    //
+    // El MOTIVO se distingue a propósito. «Sin secreto configurado» es un
+    // problema del servidor y se arregla poniendo la variable; «clave que no
+    // coincide» puede ser el puente desactualizado o alguien golpeando la
+    // ruta. Un solo mensaje para los dos obligaría a adivinar cuál es.
+    //
+    // NO se guarda el cuerpo: todavía no se leyó ni se validó, y puede traer
+    // datos personales de alguien que ni siquiera es cliente. Guardar eso sería
+    // crear un depósito de datos personales sin consentimiento, alimentado por
+    // cualquiera que golpee la ruta.
+    try {
+      db.prepare(`INSERT INTO kyc_intake_rejections (reason, ip_address, user_agent)
+        VALUES (?, ?, ?)`).run(
+        secret.length < 32 ? "SIN_SECRETO_CONFIGURADO" : "CLAVE_NO_COINCIDE",
+        String(req.ip || "").slice(0, 60),
+        String(req.headers["user-agent"] || "").slice(0, 200));
+    } catch { /* anotar el rechazo no puede ser lo que tumbe la ruta */ }
+    return res.status(401).json({ error: "No autorizado." });
+  }
   next();
 }
 router.post("/kyc", kycLimiter, kycBridgeAuth, (req, res) => {
@@ -397,6 +422,46 @@ router.get("/", verListaCli, (req, res) => {
 // sube lo suyo, y las de notas distinguen al AUTOR de la nota. Autoria no
 // es permiso.
 const verCli = requirePermOrLevel("clients", "VER", 65);
+
+// ─── GOS-523 · LOS REGISTROS QUE NO ENTRARON, DONDE SE MIRAN ────────────────
+//
+// Anotar el rechazo no sirve si nadie lo mira: sería otro dato que existe y no
+// se ve, que es justo el defecto que este repositorio lleva todo el día
+// cerrando. Esta ruta lo pone donde el dueño estaba buscando al cliente que
+// faltaba —la pantalla de clientes—, para que la próxima vez se entere el mismo
+// día y no un mes después.
+//
+// `desde` por omisión son 30 días: un rechazo de hace medio año ya no dice nada
+// del estado de hoy, y una lista que crece para siempre se deja de mirar.
+router.get("/kyc/rechazos", verCli, (req, res) => {
+  const dias = Math.min(Math.max(Number(req.query.dias) || 30, 1), 365);
+  const desde = new Date(Date.now() - dias * 86400000)
+    .toISOString().slice(0, 19).replace("T", " ");
+
+  const filas = db.prepare(`SELECT rejected_at, reason, ip_address
+    FROM kyc_intake_rejections WHERE rejected_at >= ?
+    ORDER BY rejected_at DESC LIMIT 100`).all(desde);
+
+  const porMotivo = db.prepare(`SELECT reason, COUNT(*) n
+    FROM kyc_intake_rejections WHERE rejected_at >= ?
+    GROUP BY reason`).all(desde);
+
+  // El consejo va CON el dato. «17 rechazos» no le dice a nadie qué hacer; «el
+  // servidor no tiene el secreto configurado» sí.
+  const sinSecreto = porMotivo.find(m => m.reason === "SIN_SECRETO_CONFIGURADO");
+  const noCoincide = porMotivo.find(m => m.reason === "CLAVE_NO_COINCIDE");
+  const consejo =
+    sinSecreto ? "El servidor no tiene configurada la variable " +
+                 "KYC_BRIDGE_SECRET, o tiene menos de 32 caracteres. Mientras " +
+                 "falte, NINGÚN registro del sitio entra a GOS."
+  : noCoincide ? "La clave que manda el sitio no coincide con la del servidor. " +
+                 "Revise que las dos sean la misma; mientras difieran, ningún " +
+                 "registro del sitio entra a GOS."
+  : null;
+
+  res.json({ ok: true, dias, total: filas.length, por_motivo: porMotivo,
+             consejo, rechazos: filas });
+});
 
 // ─── GOS-221 · La bitácora del cliente no cruza de empresa ───────────────────
 //
