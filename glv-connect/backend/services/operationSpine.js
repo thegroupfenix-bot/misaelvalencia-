@@ -192,6 +192,44 @@ function open({ operationKind = "IMPORTACION", clientName, product, quantity, uo
   }
   if (!clientName) return { ok: false, error: "CLIENT_NAME_REQUIRED" };
 
+  // ─── GOS-520 · EL PAÍS SALE DEL CATÁLOGO, COMO EN LA COTIZACIÓN ───────────
+  //
+  // Respuesta del dueño cuando le reporté que solo cotizaciones y clientes
+  // exigían catálogo y las operaciones aceptaban cualquier país: «sí, bajo la
+  // lógica, sin salir de la lógica».
+  //
+  // QUÉ ACEPTABA ANTES, Y NO ES UNA EXAGERACIÓN
+  //
+  // La pantalla del esqueleto pide origen y destino con CAMPOS DE TEXTO LIBRE.
+  // «Qatar», «QA», «qatar» y «Katar» entraban como cuatro países distintos, y
+  // ninguno servía para nada: lo que conecta un destino con sus requisitos
+  // sanitarios es el catálogo, y un texto escrito a mano no está en él.
+  //
+  // POR QUÉ SE VALIDA ACÁ Y NO EN `/operations`
+  //
+  // Medido: `operations` tiene CERO filas —ninguna pantalla la llena— y
+  // `operations_spine` tiene las operaciones de verdad. Validar la ruta muerta
+  // habría sido trabajo sin efecto; y además recibe NOMBRES de país, no códigos
+  // de dos letras, así que exigirle el catálogo la habría roto.
+  //
+  // El país es OPCIONAL —no toda operación tiene los dos lados desde el
+  // principio—, pero si viene, tiene que existir. Es la misma regla de la
+  // cotización: lo que no se puede comprobar no se acepta en silencio.
+  for (const [campo, valor] of [["originCountry", originCountry],
+                                ["destinationCountry", destinationCountry]]) {
+    if (valor === undefined || valor === null || String(valor).trim() === "") continue;
+    const code = String(valor).trim().toUpperCase();
+    const hay = db.prepare(
+      "SELECT code FROM country_catalog WHERE code = ? AND active = 1").get(code);
+    if (!hay) {
+      return { ok: false, error: "PAIS_FUERA_DEL_CATALOGO", campo, valor,
+               detail: `«${valor}» no es un país del catálogo. Use el código de ` +
+                       `dos letras (CO, VE, BR). Un país que no está en el ` +
+                       `catálogo deja la operación con una ruta cuyos requisitos ` +
+                       `nadie puede comprobar.` };
+    }
+  }
+
   // ─── DEFECTO 38 · La cantidad no se miraba ────────────────────────────────
   //
   // `open` guardaba `quantity` tal como llegaba. Una cantidad negativa abría
