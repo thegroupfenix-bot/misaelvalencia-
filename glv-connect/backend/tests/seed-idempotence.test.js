@@ -218,9 +218,17 @@ test("la empresa nula no abre la puerta en las claves contables", () => {
 
 test("destination_cert_requirements tiene exactamente las filas sembradas", () => {
   const n = db.prepare("SELECT COUNT(*) n FROM destination_cert_requirements").get().n;
-  // Dieciséis destinos de mayoría musulmana × 2 esquemas, más China × 2, más
-  // Israel × 2.
-  assert.equal(n, 36, `${n} filas: la siembra volvió a duplicar`);
+  // DIECISIETE destinos de mayoría musulmana × 2 esquemas, más China × 2, más
+  // Israel × 2. Eran dieciséis hasta GOS-528, que agregó Argelia porque el
+  // dueño la nombró por su nombre al contestar P2.
+  //
+  // El número va literal a propósito y NO se deriva de la lista sembrada:
+  // derivarlo haría que la prueba pasara con cualquier contenido, y lo que
+  // vigila es que la siembra no DUPLIQUE en cada arranque —tuvo 2.160 filas
+  // donde debían haber 36—. El precio es que una fila agregada a propósito
+  // obliga a subir este número en el mismo cambio, igual que el registro de
+  // la puerta de calidad. Es el precio correcto.
+  assert.equal(n, 38, `${n} filas: la siembra volvió a duplicar`);
 });
 
 test("species usa el centinela '*' y nunca NULL", () => {
@@ -231,7 +239,7 @@ test("species usa el centinela '*' y nunca NULL", () => {
 
   const todas = db.prepare(
     "SELECT COUNT(*) n FROM destination_cert_requirements WHERE species = '*'").get().n;
-  assert.equal(todas, 36);
+  assert.equal(todas, 38);
 });
 
 test("sembrar de nuevo la misma fila no la duplica", () => {

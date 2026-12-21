@@ -372,6 +372,26 @@ module.exports = function animalHealthSchema(db, safeAlter) {
     ["MX", "México", "CZM", "Certificado Zoosanitario de Movilización", "SENASICA", 1,
      "SINIIGA", "NOM-051-ZOO-1995; NOM-024-ZOO-1995", "1995-01-01",
      "NOM-051-ZOO-1995 sobre trato humanitario en la movilización", null],
+    // GOS-528 · Chile, que el dueño nombró entre los países de ORIGEN al
+    // contestar P2 —«los de origen de los países Brasil, Colombia, Uruguay,
+    // Argentina, Chile»— y era el único de los cinco que faltaba.
+    //
+    // Comprobado en la fuente oficial, no de memoria: el SAG exige el Formulario
+    // de Movimiento Animal (FMA) para todo traslado entre establecimientos con
+    // RUP, y el DIIO —arete o bolo ruminal con número oficial de nueve dígitos—
+    // es el identificador que se anota en él. El formulario se pide en oficinas
+    // del SAG, en unidades de Carabineros o por SIPEC, y solo se entrega a
+    // establecimientos con la Declaración de Existencia de Animales vigente.
+    ["CL", "Chile", "FMA", "Formulario de Movimiento Animal", "SAG", 1,
+     "DIIO", "Programa Oficial de Trazabilidad Animal, Resolución SAG 6774 de 2015",
+     "2015-01-01",
+     "SAG · Registro de Movimiento Animal y trámite «Solicitud para Obtener " +
+     "Formulario de Movimiento Animal (FMA)»; versión del formulario vigente " +
+     "desde el 8 de agosto de 2024",
+     "Solo se entrega a establecimientos con la DEA vigente. El movimiento por " +
+     "lote se identifica en un adjunto que acompaña a los animales hasta el " +
+     "destino. Noviembre de 2025: resolución que exige captura electrónica del " +
+     "DIIO en ferias ganaderas; confirmar si aplica a nuestras operaciones."],
     ["EU", "Unión Europea", "LIBRO_RUTA", "Cuaderno de hoja de ruta", "Autoridad competente", 1,
      "EID", "Reglamento (CE) 1/2005", "2005-01-05",
      "Reglamento (CE) 1/2005, anexo I",

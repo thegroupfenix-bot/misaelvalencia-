@@ -440,6 +440,31 @@ que ahora se pueden cargar sin que un catálogo parcial mienta. *Lo que necesito
 **marcado como «de palabra»** en la lista y en el expediente, y prefiero cargar
 diez con su respaldo que cuarenta de memoria.
 
+> **Avance del 2026-12-21 (GOS-528), y una corrección de lo que yo creía.**
+>
+> Fui a cargar lo que falta y medí primero. Resultado: **estaba más cargado de
+> lo que esta nota decía.**
+>
+> | | medido hoy |
+> |---|---|
+> | Países de ORIGEN con perfil propio | **5 de 5** de su lista. Chile era el único que faltaba y lo cargué en este ciclo, con fuente: el SAG exige el **Formulario de Movimiento Animal (FMA)**, y el **DIIO** es el identificador que se anota en él. |
+> | Destinos con esquema de certificación | **18 países**, Arabia Saudita, Emiratos, Catar, Kuwait, Baréin, Omán, Irak, Irán, Jordania, Líbano, Egipto, Marruecos, Turquía, China (GACC), Israel (kósher), Malasia, Indonesia y Pakistán. **Argelia era el único de los que usted nombró que faltaba**, y lo agregué. |
+> | De esos 38 requisitos de destino, **verificados contra la norma del país** | **cero** |
+> | Requisito con su detalle —días de anticipación, vigencia, base legal— en `health_requirements` | **cero filas** |
+>
+> **Lo que NO hay que construir:** el mecanismo que usted pidió —«agregarlos
+> desde el super administrador… abierto a agregar requisitos según el
+> destino»— **ya está construido entero**: la tabla, las rutas de alta, baja y
+> reactivación, y el formulario de creación en la pantalla de Ganadería. Cero
+> filas significa que nadie lo ha usado, no que falte.
+>
+> **Lo que sigue faltando, y es suyo:** el protocolo o certificado bilateral de
+> cada destino. No cargo requisitos de memoria: un requisito inventado en el
+> expediente de un embarque es peor que un expediente que manda a consultar a
+> la autoridad. Argelia quedó como sus diecisiete vecinos —**sin verificar**—
+> porque marcarla como verificada «porque es obvio que pide halal» sería
+> afirmar ante una autoridad extranjera algo que nadie comprobó.
+
 **P52.** ¿**Leer** debe pasar por el permiso, o basta con el nivel del cargo?
 Medido hoy (GOS-340): hay **63 permisos que el sistema concede y ninguna ruta
 exige con su nombre**, y doce de ellos son de **VER**. Comprobado: `GET /tasks`

@@ -194,8 +194,17 @@ module.exports = function meatExportSchema(db, safeAlter) {
     (destination_country, species, scheme_code, mandatory, verified, source, notes)
     VALUES (?,?,?,?,?,?,?)`);
 
+  // GOS-528 · Argelia (DZ) entra a la lista. El dueño la nombró por su nombre
+  // al contestar P2 —«toda la zona MENA, Argelia, China, los del Golfo
+  // Pérsico»— y era el único de esos destinos que faltaba: los otros diecisiete
+  // ya estaban sembrados desde antes.
+  //
+  // Entra con `verified = 0`, igual que sus diecisiete vecinos, y eso NO es un
+  // descuido: ninguna de estas 36 filas está verificada contra la norma del
+  // país. Marcarla como verificada porque «es obvio que Argelia pide halal»
+  // sería afirmar ante una autoridad extranjera algo que nadie comprobó.
   const HALAL_DEST = ["SA", "AE", "QA", "KW", "BH", "OM", "JO", "IQ", "IR", "LB",
-                      "EG", "MA", "MY", "ID", "PK", "TR"];
+                      "EG", "MA", "DZ", "MY", "ID", "PK", "TR"];
 
   // "Todas las especies" se escribe con el centinela '*', no con NULL.
   //
