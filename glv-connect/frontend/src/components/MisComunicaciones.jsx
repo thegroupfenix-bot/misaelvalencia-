@@ -26,6 +26,22 @@ import { t, caja, titulo, vacio, boton, campo } from "../portalIdioma.jsx";
 // esconder el formulario: explica que está cerrado y qué hacer en su lugar
 // —abrir otro—. Esconder el botón deja al cliente buscándolo.
 
+// GOS-526 · ESTE AVISO VA A NIVEL DE MÓDULO, NO ADENTRO DEL COMPONENTE
+//
+// Lo había declarado dentro de `MisComunicaciones`, y eso es EXACTAMENTE el
+// defecto que el dueño reportó como «solo me deja escribir un número y después
+// tengo que darle clic de nuevo»: un componente declarado adentro de otro es
+// una función NUEVA en cada render, así que React desmonta el árbol viejo y
+// monta uno nuevo —y el campo que estaba enfocado pierde el foco en cada tecla—.
+//
+// Acá el riesgo era menor porque `Aviso` no contiene campos, pero la regla no
+// admite excepciones por tamaño: la detectora lo marcó y tiene razón.
+function Aviso({ texto }) {
+  if (!texto) return null;
+  return <p role="alert" style={{ background: "#fee2e2", color: "#991b1b",
+    padding: 12, borderRadius: 8, marginTop: 12 }}>{texto}</p>;
+}
+
 function Estado({ lang, status }) {
   const tono = { ABIERTA: "warn", EN_CURSO: "info", RESPONDIDA: "ok", CERRADA: "neutral" }[status];
   const color = { warn: "#92400e", info: "#1e40af", ok: "#166534", neutral: "#6b7280" }[tono];
@@ -86,18 +102,13 @@ export default function MisComunicaciones({ lang, operaciones = [] }) {
     finally { setObrando(false); }
   };
 
-  const Error = () => error
-    ? <p role="alert" style={{ background: "#fee2e2", color: "#991b1b",
-        padding: 12, borderRadius: 8, marginTop: 12 }}>{error}</p>
-    : null;
-
   // ─── UN HILO ABIERTO ──────────────────────────────────────────────────────
   if (abierto != null) {
     return <section style={caja} data-testid="mi-hilo">
       <button onClick={() => { setAbierto(null); setHilo(null); }} style={boton}>
         {t(lang, "volver_hilos")}
       </button>
-      <Error />
+      <Aviso texto={error} />
       {!hilo && !error && <p style={vacio}>{t(lang, "cargando")}</p>}
       {hilo && <>
         <h3 style={{ ...titulo, marginTop: 16 }}>{hilo.subject}</h3>
@@ -143,7 +154,7 @@ export default function MisComunicaciones({ lang, operaciones = [] }) {
     <p style={vacio}>{t(lang, "com_intro")}</p>
     {aviso && <p style={{ background: "#dcfce7", color: "#166534", padding: 12,
       borderRadius: 8, marginTop: 12 }}>{aviso}</p>}
-    <Error />
+    <Aviso texto={error} />
 
     {nuevo === null
       ? <button onClick={() => { setNuevo({ subject: "", body: "", operation_id: "" });

@@ -107,7 +107,11 @@ export default function ConversacionesConClientes({ user, showNotif, clientes = 
 
       <div style={{ marginTop: 16 }} data-hilo-mensajes>
         {abierto.mensajes.map(m => <div key={m.id} style={{
-          borderLeft: `3px solid ${m.from_client ? "var(--accent)" : "var(--ok, #166534)"}`,
+          // `--ok` no existe en el tema: me lo inventé y la detectora lo marcó.
+          // Una variable inventada cae al valor de respaldo y se ve bien hoy,
+          // así que el día que el tema cambie este borde no cambia con él y
+          // nadie sabe por qué. El verde va literal y queda dicho.
+          borderLeft: `3px solid ${m.from_client ? "var(--accent)" : "#166534"}`,
           padding: "8px 0 8px 12px", margin: "10px 0",
           background: m.from_client ? "var(--chip-bg)" : "transparent" }}>
           <p style={{ margin: 0, fontSize: 12, fontWeight: 600, color: "var(--muted)" }}>
