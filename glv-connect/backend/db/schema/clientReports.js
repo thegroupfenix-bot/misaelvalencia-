@@ -132,8 +132,14 @@ module.exports = function clientReportsSchema(db, safeAlter) {
      "Registro visual del descargue, estado de la carga y empaque.", "*", "*", "visual-evidence", 70],
     ["CERTIFICADO_CALIDAD", "Certificados de calidad",
      "Análisis de laboratorio y certificados del producto.", "*", "*", "client-reports", 80],
+    // GOS-525 · Llevaba 'VENTA,IMPORTACION' y dejaba la EXPORTACIÓN afuera, así
+    // que a un cliente de exportación el portal no le mostraba ni un documento
+    // de aduana —y el dueño los pidió por nombre—. Una exportación tiene
+    // declaración de exportación y autorización de embarque igual que una
+    // importación tiene declaración y levante.
     ["DOCS_ADUANEROS", "Documentos aduaneros",
-     "Declaración de importación, levante y tránsitos.", "*", "VENTA,IMPORTACION", "customs", 90],
+     "Declaración, levante o autorización de embarque, y tránsitos.",
+     "*", "VENTA,IMPORTACION,EXPORTACION", "customs", 90],
     ["SOF_ACTA_HECHOS", "Acta de hechos del buque",
      "Cronología de la operación firmada por capitán y agente.", "BARCO_COMPLETO", "ARMADOR", "vessel-charter", 100],
     ["DRAFT_SURVEY", "Arqueo por calados",
@@ -145,6 +151,57 @@ module.exports = function clientReportsSchema(db, safeAlter) {
     ["MOVIMIENTO_CONTENEDORES", "Movimiento de contenedores",
      "Entradas, salidas, sellos y días de estadía.", "CONTENEDOR", "*", "operations-logistics", 140],
     ["CONTROL_SELLOS", "Control de sellos",
-     "Sellos colocados y verificados en cada punto.", "CONTENEDOR", "*", "client-reports", 150],
+     "Sellos colocados y verificados en cada punto.", "CONTENEDOR,CONTENEDOR_REFRIGERADO", "*", "client-reports", 150],
+
+    // ─── GOS-525 · LO QUE SOLO APLICA A ANIMALES VIVOS ─────────────────────
+    //
+    // A un cliente de animales en pie no se le reporta merma: se le reporta
+    // MORTALIDAD. El dueño lo dijo al contestar cómo viajan —«vivos,
+    // despiertos, comiendo y tomando agua»—, y de ahí salen estos cuatro.
+    //
+    // Van marcados SOLO para ANIMALES_VIVOS, no con '*': un cliente de urea no
+    // tiene por qué ver una casilla de mortalidad, y una casilla vacía en el
+    // portal se lee como un pendiente.
+    ["MORTALIDAD_VIAJE", "Mortalidad del viaje",
+     "Cabezas embarcadas, llegadas vivas y bajas por día, con su causa.",
+     "ANIMALES_VIVOS", "*", "livestock", 160],
+    ["BIENESTAR_ABORDO", "Alimentación, agua y bienestar a bordo",
+     "Consumo de alimento y agua, ventilación y densidad por corral.",
+     "ANIMALES_VIVOS", "*", "livestock", 170],
+    ["CERTIFICADO_ZOOSANITARIO", "Certificado zoosanitario",
+     "Certificado oficial de exportación y requisitos del país de destino.",
+     "ANIMALES_VIVOS", "*", "livestock", 180],
+    ["INSPECCION_EMBARQUE_ANIMALES", "Inspección de embarque",
+     "Revisión veterinaria previa, apto de embarque y novedades.",
+     "ANIMALES_VIVOS", "*", "livestock", 190],
+
+    // ─── GOS-525 · LO QUE SOLO APLICA A REFRIGERADO ────────────────────────
+    //
+    // En seco una diferencia es merma; en refrigerado una ruptura de frío es la
+    // pérdida del contenedor completo. Por eso el registro de temperatura no es
+    // un anexo: es EL soporte del reclamo.
+    ["CADENA_DE_FRIO", "Registro de temperatura",
+     "Temperatura registrada desde el llenado hasta la entrega, con alarmas.",
+     "CONTENEDOR_REFRIGERADO", "*", "client-reports", 200],
+    ["PRE_ENFRIAMIENTO", "Preenfriamiento y llenado",
+     "Temperatura de la carga y del equipo al llenar, y hora de conexión.",
+     "CONTENEDOR_REFRIGERADO", "*", "client-reports", 210],
   ].forEach(r => ins.run(...r)))();
+
+  // ─── GOS-525 · LOS REPORTES DE CONTENEDOR TAMBIÉN SON DEL REFRIGERADO ──────
+  //
+  // El catálogo se siembra con INSERT OR IGNORE, que NO toca una fila que ya
+  // existe. Así que cambiar `cargo_types` arriba no alcanza: en una base que ya
+  // arrancó —la de producción— esas dos filas se quedan en 'CONTENEDOR' y un
+  // cliente de refrigerado no vería ni sus movimientos ni sus sellos.
+  //
+  // Movimientos y sellos no distinguen si el contenedor enfría: un reefer entra,
+  // sale, acumula estadía y lleva sello igual que un seco.
+  db.prepare(`UPDATE report_catalog SET cargo_types = 'CONTENEDOR,CONTENEDOR_REFRIGERADO'
+    WHERE code IN ('MOVIMIENTO_CONTENEDORES','CONTROL_SELLOS') AND cargo_types = 'CONTENEDOR'`).run();
+
+  // Por lo mismo: la exportación entra a los documentos aduaneros en las bases
+  // que ya existen, donde la fila sembrada se quedó sin ella.
+  db.prepare(`UPDATE report_catalog SET operation_types = 'VENTA,IMPORTACION,EXPORTACION'
+    WHERE code = 'DOCS_ADUANEROS' AND operation_types = 'VENTA,IMPORTACION'`).run();
 };

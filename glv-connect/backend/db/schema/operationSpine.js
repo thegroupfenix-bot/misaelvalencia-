@@ -144,6 +144,24 @@ module.exports = function operationSpineSchema(db, safeAlter) {
   safeAlter("ALTER TABLE client_operations ADD COLUMN operation_id INTEGER REFERENCES operations_spine(id)");
   safeAlter("ALTER TABLE warehouse_movements ADD COLUMN operation_id INTEGER REFERENCES operations_spine(id)");
 
+  // ─── GOS-525 · LA OPERACIÓN DEL CLIENTE SABE DE QUIÉN ES ────────────────────
+  //
+  // `client_operations` es la cara que el cliente ve de una operación: de ahí
+  // cuelgan sus documentos —BL, lista de empaque, certificados— y sus entregas.
+  //
+  // Identificaba al cliente por `client_name`, UN TEXTO ESCRITO A MANO. Eso
+  // alcanza para imprimir un informe y NO alcanza para abrirle un portal: la
+  // pregunta «¿esta operación es de quien está mirando?» no se puede contestar
+  // comparando nombres. Dos razones sociales parecidas, una tilde, un cambio de
+  // nombre, y el portal le muestra a un cliente la operación de otro —o le
+  // esconde la suya—. El dueño fue explícito: «NO verá otros clientes, otras
+  // operaciones de otros clientes».
+  //
+  // El nombre se queda: es lo que va impreso en el informe y lo que el cliente
+  // reconoce. Lo que se agrega es CON QUÉ se decide el acceso.
+  safeAlter("ALTER TABLE client_operations ADD COLUMN client_id INTEGER REFERENCES clients(id)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_clientop_client ON client_operations(client_id)");
+
   // Las ocho etapas de la cadena, con la evidencia que cada una exige.
   db.exec(`
     CREATE TABLE IF NOT EXISTS operation_stage_catalog (

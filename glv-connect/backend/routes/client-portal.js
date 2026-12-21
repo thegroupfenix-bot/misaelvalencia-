@@ -5,6 +5,7 @@ const db = require("../db/database");
 const { bitacora } = require("./_helpers"); // GOS-47 · escritor único de la bitácora
 const pii = require("../utils/piiCrypto");
 const { authenticate } = require("../middleware/auth");
+const portal = require("../services/portalDelCliente");
 
 const router = express.Router();
 router.use(authenticate);
@@ -44,6 +45,10 @@ function publicProfile(client, user) {
     whatsapp: client.whatsapp || null,
     address: client.address || null,
     kyc_status: client.kyc_status,
+    // GOS-525 · El idioma con el que el portal le habla. La columna existía y
+    // no salía, así que la pantalla no tenía con qué elegir idioma y le hablaba
+    // en español a un comprador del Golfo.
+    preferred_lang: client.preferred_lang || null,
   };
 }
 
@@ -102,6 +107,45 @@ router.patch("/contact", (req, res) => {
   // conocer la empresa de quien pregunta para poder leer a quien pregunta.
   const user = db.prepare("SELECT id, username, email FROM users WHERE id=?").get(req.user.id);
   res.json(publicProfile(updated, user));
+});
+
+// ─── GOS-525 · LAS OPERACIONES DEL CLIENTE Y SU EXPEDIENTE ───────────────────
+//
+// El dueño las pidió así: «sus operaciones, contratos, BL o documento
+// equivalente si lo hay —no es obligatorio—, lista de empaque, certificados de
+// SGS o similar, fotografías, videos, facturas, recibos, soportes, descargue
+// confirmado, toneladas, documentos de aduanas, ICA, INVIMA […] NO verá otros
+// clientes, otras operaciones de otros clientes, información de la empresa».
+//
+// POR QUÉ VAN EN ESTE ARCHIVO Y NO EN UNO NUEVO
+//
+// Estuve a punto de escribir un portal aparte. `routes/client-portal.js` ya
+// existe, ya está montado y ya tiene la única guarda que importa:
+// `requireClient`, que exige rol CLIENT y devuelve el cliente de la SESIÓN. Un
+// portal nuevo habría significado una segunda guarda que algún día se
+// desalinea de esta —y el día que se desalinean, el que queda flojo es el que
+// muestra de más—.
+//
+// El id del cliente NO se acepta por parámetro ni por cuerpo en ninguna de las
+// dos rutas: sale del token. Un `client_id` que el cliente pueda escribir es,
+// tarde o temprano, el client_id de otro.
+
+// GET /client-portal/operations
+router.get("/operations", (req, res) => {
+  const client = requireClient(req, res);
+  if (!client) return;
+  res.json({ operaciones: portal.misOperaciones(client.id) });
+});
+
+// GET /client-portal/operations/:id
+router.get("/operations/:id", (req, res) => {
+  const client = requireClient(req, res);
+  if (!client) return;
+  const exp = portal.expediente(client.id, req.params.id);
+  // 404 y no 403: un 403 ya confirmaría que esa operación existe, y la
+  // existencia de la operación de otro cliente también es información suya.
+  if (!exp) return res.status(404).json({ error: "Operación no encontrada." });
+  res.json(exp);
 });
 
 // GET /client-portal/name-change-requests
