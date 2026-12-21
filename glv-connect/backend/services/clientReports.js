@@ -12,13 +12,29 @@ const db = require("../db/database");
 const tenant = require("./tenantScope");
 const consecutivo = require("./consecutivo");
 
-const CARGO_TYPES     = ["CARGA_SUELTA", "CONTENEDOR", "BARCO_COMPLETO"];
+// ─── GOS-525 · LAS CARGAS QUE EL PORTAL TIENE QUE SABER MANEJAR ──────────────
+//
+// El dueño las nombró una por una: «este portal manejará operaciones de armado,
+// de exportación, ANIMALES VIVOS, CONTENEDORES REFRIGERADOS Y SECOS».
+//
+// Faltaban dos, y no son un matiz: a un cliente de animales en pie no se le
+// reporta merma —se le reporta MORTALIDAD, y el comprador paga lo que llega
+// vivo—; a uno de refrigerado no se le reporta estadía sino CADENA DE FRÍO, y
+// una ruptura de frío es la pérdida completa del contenedor, no una diferencia
+// de peso.
+//
+// `CONTENEDOR` era y sigue siendo el seco: no se renombra, porque hay perfiles
+// y operaciones ya escritos con ese valor y cambiarlo los dejaría huérfanos.
+const CARGO_TYPES     = ["CARGA_SUELTA", "CONTENEDOR", "CONTENEDOR_REFRIGERADO",
+                         "BARCO_COMPLETO", "ANIMALES_VIVOS"];
 const OPERATION_TYPES = ["VENTA", "EXPORTACION", "IMPORTACION", "ARMADOR"];
 
 const CARGO_LABEL = {
-  CARGA_SUELTA:   "Carga suelta",
-  CONTENEDOR:     "Contenedores",
-  BARCO_COMPLETO: "Barco completo",
+  CARGA_SUELTA:           "Carga suelta",
+  CONTENEDOR:             "Contenedores secos",
+  CONTENEDOR_REFRIGERADO: "Contenedores refrigerados",
+  BARCO_COMPLETO:         "Barco completo",
+  ANIMALES_VIVOS:         "Animales vivos",
 };
 const OPERATION_LABEL = {
   VENTA:       "Venta",

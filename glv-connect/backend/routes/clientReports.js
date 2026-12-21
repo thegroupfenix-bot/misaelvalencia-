@@ -162,7 +162,57 @@ router.get("/operations/:id", requirePerm(M, "VER"), (req, res) => {
 router.post("/operations", requirePerm(M, "CREAR"), (req, res) => {
   try {
     const b = req.body || {};
-    if (!b.client_name) return bad(res, "CLIENT_NAME_REQUIRED");
+
+    // ─── GOS-525 · DE QUIÉN ES, Y A CUÁL OPERACIÓN REAL CORRESPONDE ─────────
+    //
+    // Dos enlaces que la tabla ya tenía columna para guardar y que esta ruta
+    // NUNCA escribía: `client_id` y `operation_id`. Sin el primero el portal no
+    // puede contestar «¿esta operación es de quien está mirando?» sin comparar
+    // nombres escritos a mano. Sin el segundo, la cara que ve el cliente queda
+    // suelta de la operación real, y entonces hay dos registros de la misma
+    // operación que nadie garantiza que digan lo mismo.
+    //
+    // Los dos siguen siendo OPCIONALES: hay operaciones de informe que se
+    // arman para un cliente que todavía no está dado de alta, y exigirlos de
+    // golpe rompería lo que hoy funciona. Lo que NO se permite es escribirlos
+    // mal.
+    let clienteDelAlta = null;
+    if (b.client_id != null && b.client_id !== "") {
+      clienteDelAlta = db.prepare("SELECT id, name, active FROM clients WHERE id = ?")
+        .get(Number(b.client_id));
+      if (!clienteDelAlta) return bad(res, "CLIENT_NOT_FOUND");
+      if (!clienteDelAlta.active) return bad(res, "CLIENT_INACTIVE");
+    }
+
+    let operacionReal = null;
+    if (b.operation_id != null && b.operation_id !== "") {
+      operacionReal = db.prepare(
+        "SELECT id, client_id, organization_id FROM operations_spine WHERE id = ?")
+        .get(Number(b.operation_id));
+      if (!operacionReal) return bad(res, "OPERATION_NOT_FOUND");
+      // De otra empresa del grupo no se enlaza: sería la puerta para que una
+      // operación de GLVUS apareciera en el expediente de un cliente de GLV.
+      if (operacionReal.organization_id != null
+          && operacionReal.organization_id !== organizacionDe(req))
+        return bad(res, "OPERATION_OF_ANOTHER_ORGANIZATION");
+      // Y si la operación real ya dice de quién es, el expediente no puede
+      // decir que es de otro. Esa contradicción es justo la que haría que un
+      // cliente viera lo que no le toca.
+      if (operacionReal.client_id != null && clienteDelAlta
+          && operacionReal.client_id !== clienteDelAlta.id)
+        return bad(res, "CLIENT_DOES_NOT_MATCH_OPERATION");
+      // Si no vino cliente pero la operación lo sabe, se toma de ahí: un dato
+      // derivado es mejor que uno escrito dos veces.
+      if (operacionReal.client_id != null && !clienteDelAlta) {
+        clienteDelAlta = db.prepare("SELECT id, name, active FROM clients WHERE id = ?")
+          .get(operacionReal.client_id) || null;
+      }
+    }
+
+    // El nombre se sigue guardando —es lo que va impreso en el informe— pero
+    // cuando hay cliente identificado sale DE ÉL, no de lo que escribieron.
+    const nombreCliente = clienteDelAlta ? clienteDelAlta.name : b.client_name;
+    if (!nombreCliente) return bad(res, "CLIENT_NAME_REQUIRED");
     if (b.cargo_type && !cr.CARGO_TYPES.includes(b.cargo_type)) return bad(res, "INVALID_CARGO_TYPE");
     if (b.operation_type && !cr.OPERATION_TYPES.includes(b.operation_type)) return bad(res, "INVALID_OPERATION_TYPE");
     // ─── GOS-250 · LOS TRES PESOS DE LA OPERACIÓN DEL CLIENTE ────────────────
@@ -182,17 +232,24 @@ router.post("/operations", requirePerm(M, "CREAR"), (req, res) => {
     if (!numOP.ok) return res.status(400).json({ ok: false, ...numOP.error });
     const code = cr.nextCode("OPC", "client_operations", "operation_code", organizacionDe(req));
     const info = db.prepare(`INSERT INTO client_operations
-      (operation_code, profile_id, client_name, cargo_type, operation_type, vessel_name,
-       voyage_ref, bl_reference, product, declared_kg, received_kg, delivered_kg,
+      (operation_code, profile_id, client_id, operation_id, client_name, cargo_type,
+       operation_type, vessel_name, voyage_ref, bl_reference, product,
+       declared_kg, received_kg, delivered_kg,
        port_code, started_at, finished_at, created_by, organization_id)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, b.profile_id ?? null, b.client_name,
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(code, b.profile_id ?? null,
+      clienteDelAlta ? clienteDelAlta.id : null, operacionReal ? operacionReal.id : null,
+      nombreCliente,
       b.cargo_type || "CARGA_SUELTA", b.operation_type || "VENTA", b.vessel_name ?? null,
       b.voyage_ref ?? null, b.bl_reference ?? null, b.product ?? null,
       numOP.vals.declared_kg, numOP.vals.received_kg, numOP.vals.delivered_kg,
       b.port_code ?? null, b.started_at ?? null, b.finished_at ?? null, req.user.id,
       organizacionDe(req));
-    audit(req, "CLIENT_OPERATION_CREATE", "client_operation", info.lastInsertRowid, { code });
-    return ok(res, { id: info.lastInsertRowid, operation_code: code });
+    audit(req, "CLIENT_OPERATION_CREATE", "client_operation", info.lastInsertRowid,
+      { code, client_id: clienteDelAlta ? clienteDelAlta.id : null,
+        operation_id: operacionReal ? operacionReal.id : null });
+    return ok(res, { id: info.lastInsertRowid, operation_code: code,
+      client_id: clienteDelAlta ? clienteDelAlta.id : null,
+      operation_id: operacionReal ? operacionReal.id : null });
   } catch (e) {
     console.error("[POST /client-reports/operations]", e.message);
     return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
@@ -239,6 +296,77 @@ router.patch("/operations/:id", requirePerm(M, "EDITAR"), (req, res) => {
     return ok(res, { summary: cr.operationSummary(o.id, req.user?.id) });
   } catch (e) {
     console.error("[PATCH /client-reports/operations]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+// ─── GOS-525 · ASIGNAR EL CLIENTE A UN EXPEDIENTE QUE NO LO TIENE ────────────
+//
+// POR QUÉ UNA RUTA APARTE Y NO UNA COLUMNA MÁS EN EL PATCH DE ARRIBA
+//
+// La lista blanca del PATCH deja afuera `client_id`, `operation_id`,
+// `client_name` y `profile_id`, y está BIEN que los deje afuera: mover un
+// expediente de un cliente a otro no es editar un campo, es cambiar quién ve
+// esos documentos. Si `client_id` entrara a esa lista, cualquiera con permiso
+// de EDITAR podría pasarle a un cliente el expediente completo de otro.
+//
+// Pero los expedientes creados ANTES de este cambio nacieron sin cliente, y sin
+// cliente el portal no se los puede mostrar a nadie. Quedarían invisibles para
+// siempre.
+//
+// Entonces: se asigna UNA VEZ, cuando está vacío, con permiso de APROBAR —no de
+// EDITAR—, y no se cambia nunca más. Reasignar exige corregir el dato en la
+// base, que deja rastro de quién lo hizo; es a propósito.
+router.patch("/operations/:id/client", requirePerm(M, "APROBAR"), (req, res) => {
+  try {
+    const a = filtro(req);
+    const o = db.prepare(
+      `SELECT id, client_id, operation_id, client_name FROM client_operations
+       WHERE id = ? AND ${a.sql}`).get(req.params.id, ...a.params);
+    if (!o) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+    if (o.client_id != null) return bad(res, "CLIENT_ALREADY_ASSIGNED");
+
+    const b = req.body || {};
+    const cliente = db.prepare("SELECT id, name, active FROM clients WHERE id = ?")
+      .get(Number(b.client_id));
+    if (!cliente) return bad(res, "CLIENT_NOT_FOUND");
+    if (!cliente.active) return bad(res, "CLIENT_INACTIVE");
+
+    // El enlace a la operación real se puede completar en la misma asignación,
+    // también una sola vez y con las mismas comprobaciones del alta.
+    let opReal = null;
+    if (b.operation_id != null && b.operation_id !== "") {
+      if (o.operation_id != null) return bad(res, "OPERATION_ALREADY_LINKED");
+      opReal = db.prepare(
+        "SELECT id, client_id, organization_id FROM operations_spine WHERE id = ?")
+        .get(Number(b.operation_id));
+      if (!opReal) return bad(res, "OPERATION_NOT_FOUND");
+      if (opReal.organization_id != null
+          && opReal.organization_id !== organizacionDe(req))
+        return bad(res, "OPERATION_OF_ANOTHER_ORGANIZATION");
+      if (opReal.client_id != null && opReal.client_id !== cliente.id)
+        return bad(res, "CLIENT_DOES_NOT_MATCH_OPERATION");
+    }
+
+    const u = filtro(req);
+    if (opReal) {
+      db.prepare(`UPDATE client_operations SET client_id = ?, operation_id = ?
+        WHERE id = ? AND client_id IS NULL AND ${u.sql}`)
+        .run(cliente.id, opReal.id, o.id, ...u.params);
+    } else {
+      db.prepare(`UPDATE client_operations SET client_id = ?
+        WHERE id = ? AND client_id IS NULL AND ${u.sql}`)
+        .run(cliente.id, o.id, ...u.params);
+    }
+    // Queda escrito contra qué nombre se asignó: si el expediente decía
+    // «PROIMEX S.A.» y se asignó a otro cliente, el rastro lo muestra.
+    audit(req, "CLIENT_OPERATION_ASSIGN_CLIENT", "client_operation", o.id,
+      { client_id: cliente.id, client_name_previo: o.client_name,
+        operation_id: opReal ? opReal.id : null });
+    return ok(res, { id: o.id, client_id: cliente.id,
+      operation_id: opReal ? opReal.id : o.operation_id });
+  } catch (e) {
+    console.error("[PATCH /client-reports/operations/:id/client]", e.message);
     return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
   }
 });

@@ -5,7 +5,7 @@
 
 ## HOJA DE RESPUESTA · conteste en una línea, en cualquier orden
 
-**Hay 68 preguntas abiertas en total.** Las de esta tabla son las **trece más
+**Hay 72 preguntas abiertas en total.** Las de esta tabla son las **trece más
 recientes y las que más desbloquean**; la lista completa está más abajo.
 
 > Y conviene que sepa de dónde sale ese 68: el encabezado de la lista decía
@@ -119,7 +119,7 @@ historia: muestran qué se preguntó y en qué orden.
 
 ---
 
-## LAS 68 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
+## LAS 72 PREGUNTAS ABIERTAS, NUMERADAS DE CORRIDO
 
 > **CORREGIDO DOS VECES EL 2026-12-18, y la segunda es peor que la primera.**
 >
@@ -2252,3 +2252,78 @@ es marítima**, y que las diez están «sin verificar». Eso es norma y es la
 (Corrección: una versión anterior de esta nota decía que la densidad «no existe
 en ninguna parte». Era falso. La busqué como columna de las tablas de bienestar
 y de límites, y nunca como tabla propia.)
+
+---
+
+## P76 · ¿El portal del cliente separa por empresa del grupo, o le muestra todo lo suyo junto?
+
+**De dónde sale:** al construir el portal (GOS-525). La tabla `clients` NO tiene
+empresa: un cliente es del GRUPO, no de GLV Colombia ni de GLVUS. Pero sus
+operaciones sí tienen empresa.
+
+**Cómo quedó hoy:** el portal le muestra al cliente TODAS sus operaciones, las
+haya movido GLV Colombia, GLVUS Miami o GLV Brasil. Me pareció lo correcto:
+esconderle su propio embarque porque lo movió la otra empresa del grupo sería un
+defecto, no una protección.
+
+**Lo que hay que decidir:** si un cliente que compra por GLV Colombia y por
+GLVUS debe ver las dos cosas en un solo portal —hoy sí—, o si cada empresa del
+grupo le abre un portal aparte. Si la respuesta es «aparte», cambia una línea
+del acotamiento; si es «junto», queda como está.
+
+**Lo que NO está en duda:** un cliente nunca ve la operación de otro cliente.
+Eso está probado en los dos niveles, servicio y HTTP.
+
+## P77 · ¿El cliente debe ver a quién le compró GLV?
+
+**Cómo quedó hoy:** NO. `supplier_name` sale deliberadamente de la lista blanca
+del portal, y hay una prueba que falla si aparece —incluso en el cuerpo crudo de
+la respuesta—.
+
+**El argumento para dejarlo afuera:** el dueño dijo «no verá información de la
+empresa», y a quién le compra GLV es exactamente eso: es la relación comercial
+que sostiene el negocio.
+
+**El argumento para meterlo:** en algunas operaciones el cliente YA sabe quién
+es el productor —lo pidió por nombre, o el certificado de origen lo dice—, y
+esconderlo en el portal mientras aparece en el papel se ve raro.
+
+## P78 · Hay CUATRO tablas de operación. ¿Cuál es la de verdad?
+
+**Medido, no supuesto:**
+
+| tabla | quién la escribe | filas hoy | qué le cuelga |
+|---|---|---|---|
+| `operations_spine` | el espinazo de la cadena | 3 | facturas, despachos, etapas |
+| `client_operations` | «Reportes al Cliente» | 0 | los documentos del cliente |
+| `operations` | el módulo de Operaciones | 0 | los expedientes de aduana |
+| `logistics_ops` | el módulo de Logística | 0 | las fotos y videos |
+
+**La consecuencia práctica, hoy:** el expediente aduanero de una importación NO
+se puede pegar a la operación del espinazo. La ruta que lo crea selecciona de
+`operations`, y la operación de la urea vive en `operations_spine`. Lo mismo con
+las fotos: cuelgan de `logistics_ops`.
+
+**Lo que intenté y revertí:** reapuntar la llave de aduanas al espinazo. Medí
+«cero filas» y concluí «tabla muerta», pero `routes/operations.js` la escribe y
+finanzas y clientes la leen. Una prueba de aislamiento entre empresas quedó
+roja y mostró el error. **Cero filas no es lo mismo que sin uso.**
+
+**Lo que hay que decidir:** si las cuatro se unifican en el espinazo —que es
+trabajo grande y toca cuatro módulos— o si se enlazan entre ellas. No lo decido
+yo: es la arquitectura del sistema.
+
+## P79 · Dos criterios opuestos sobre qué ve el cliente por omisión
+
+`operation_documents.visible_to_client` nace en **1**: un documento cargado a un
+expediente SE LE MUESTRA al cliente salvo que alguien lo desmarque.
+
+`visual_evidence.visibility` nace en **INTERNAL**: una foto solo se le muestra
+al cliente si alguien decidió mostrarla.
+
+Son criterios contrarios conviviendo en el mismo portal. El riesgo está del lado
+de los documentos: quien sube un soporte interno a un expediente —un cálculo de
+margen, una nota de la casa— puede no saber que el cliente lo verá.
+
+**Mi recomendación:** que los dos nazcan internos. Mostrar de menos se corrige
+con un clic; mostrar de más ya no se corrige.

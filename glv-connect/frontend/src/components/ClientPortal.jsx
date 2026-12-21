@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
+import MisOperaciones from "./MisOperaciones.jsx";
 
 const PORTAL_TIMEOUT_MS = 15000;
 const card = { background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 12, padding: 20, marginBottom: 16 };
@@ -97,6 +98,12 @@ export default function ClientPortal({ user, logout }) {
       {notice && <p style={{ background: "#dcfce7", color: "#166534", padding: 12, borderRadius: 8 }}>{notice}</p>}
       {requestsError && <p style={{ background: "var(--warn-bg)", color: "#92400e", padding: 12, borderRadius: 8 }}>{requestsError} <button onClick={() => load({ background: true })} style={{ marginLeft: 8, cursor: "pointer" }}>Reintentar</button></p>}
       {error && <p style={{ background: "#fee2e2", color: "#991b1b", padding: 12, borderRadius: 8 }}>{error}</p>}
+
+      {/* GOS-525 · Lo primero que el cliente quiere ver es SU operación, no sus
+          datos de contacto. Por eso va arriba de todo: el portal existía desde
+          antes, pero solo mostraba la cuenta —nombre, teléfono, contraseña—, y
+          de la operación por la que el cliente entra no mostraba nada. */}
+      <MisOperaciones idiomaPreferido={profile.preferred_lang} />
 
       <section style={card}>
         <h2 style={{ marginTop: 0, color: "var(--accent)", fontSize: 18 }}>Cuenta de cliente</h2>

@@ -174,6 +174,10 @@ export const api = {
   updateClientContact: (data) => request("PATCH", "/client-portal/contact", data),
   getClientNameRequests: (signal) => request("GET", "/client-portal/name-change-requests", undefined, signal),
   createClientNameRequest: (data) => request("POST", "/client-portal/name-change-requests", data),
+  // GOS-525 · Las operaciones del cliente y el expediente de cada una. El id
+  // del cliente NO viaja: lo pone el servidor desde la sesión.
+  getMisOperaciones: (signal) => request("GET", "/client-portal/operations", undefined, signal),
+  getMiExpediente: (id, signal) => request("GET", `/client-portal/operations/${id}`, undefined, signal),
 
   // Documents
   getDocs:      (type) => request("GET", `/documents${type ? `?type=${type}` : ""}`),
