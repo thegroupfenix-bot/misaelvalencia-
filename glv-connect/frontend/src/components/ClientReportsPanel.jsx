@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { api } from "../api.js";
 import { Card, Btn, Chip, Table, Empty, Stat, Field } from "./ui/Kit.jsx";
 import { printDocument } from "./ui/printDoc.js";
+import ConversacionesConClientes from "./ConversacionesConClientes.jsx";
 
 // Reportes al Cliente — qué recibe cada cliente según su tipo de operación.
 
@@ -120,7 +121,8 @@ export function ClientReportsPanel({ user, showNotif }) {
       </div>
 
       <nav style={{ display: "flex", gap: 4, marginBottom: 16, borderBottom: "1px solid var(--line)", flexWrap: "wrap" }}>
-        {[["operaciones", "Operaciones"], ["clientes", "Clientes"], ["catalogo", "Catálogo"]].map(([k, l]) => (
+        {[["operaciones", "Operaciones"], ["conversaciones", "Conversaciones"],
+          ["clientes", "Clientes"], ["catalogo", "Catálogo"]].map(([k, l]) => (
           <button key={k} onClick={() => { setTab(k); setDetail(null); setProfileReports(null); }} style={{
             padding: "9px 15px", border: "none", background: "none", cursor: "pointer",
             fontSize: 13.5, fontWeight: tab === k ? 600 : 450,
@@ -150,6 +152,15 @@ export function ClientReportsPanel({ user, showNotif }) {
               </tr>
             ))}
           </Table>)}
+
+      {/* GOS-526 · Sin esta pestaña, la solicitud que el cliente abre desde su
+          portal entra a una bandeja que nadie puede abrir desde la aplicación:
+          escribe, el sistema lo guarda, y del otro lado no hay dónde leerlo. */}
+      {tab === "conversaciones" && (
+        <ConversacionesConClientes user={user} showNotif={showNotif}
+          clientes={profiles.map(p => ({ client_id: p.client_id, client_name: p.client_name }))
+                            .filter(c => c.client_id)} />
+      )}
 
       {tab === "clientes" && (
         <>

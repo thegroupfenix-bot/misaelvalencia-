@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
 import MisOperaciones from "./MisOperaciones.jsx";
+import MisComunicaciones from "./MisComunicaciones.jsx";
+import { T } from "../portalIdioma.jsx";
 
 const PORTAL_TIMEOUT_MS = 15000;
 const card = { background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 12, padding: 20, marginBottom: 16 };
@@ -16,6 +18,13 @@ export default function ClientPortal({ user, logout }) {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  // GOS-526 · El idioma y la lista de operaciones viven ACÁ, no en cada
+  // pantalla: con un idioma por pantalla el cliente cambia el de una y la otra
+  // se le queda en español, y con la lista pedida dos veces hay dos copias que
+  // pueden discrepar.
+  const [lang, setLang] = useState("es");
+  const [operaciones, setOperaciones] = useState([]);
+  const [errorOps, setErrorOps] = useState("");
 
   // status: loading | success | error | unlinked | expired
   const [status, setStatus] = useState("loading");
@@ -43,13 +52,22 @@ export default function ClientPortal({ user, logout }) {
     if (!background) { setStatus("loading"); setLoadError(""); }
     try {
       // El perfil es obligatorio; las solicitudes de cambio de nombre son opcionales (fallo parcial).
-      const [p, r] = await Promise.allSettled([
+      const [p, r, o] = await Promise.allSettled([
         withTimeout(s => api.getClientPortalProfile(s), ctrl.signal),
         withTimeout(s => api.getClientNameRequests(s), ctrl.signal),
+        withTimeout(s => api.getMisOperaciones(s), ctrl.signal),
       ]);
       if (ctrl.signal.aborted && ctrl !== ctrlRef.current) return;
       if (p.status === "rejected") throw p.reason;
       setProfile(p.value);
+      // El idioma del cliente manda, si tiene uno y lo hablamos. Cambiarlo a
+      // mano sigue siendo suyo: esto es el punto de partida, no una imposición.
+      if (p.value.preferred_lang && T[p.value.preferred_lang]) setLang(p.value.preferred_lang);
+      // Las operaciones son un fallo PARCIAL: si no cargan, el cliente igual
+      // entra a su cuenta y a sus comunicaciones. Dejarlo afuera del portal
+      // entero por una lista que no llegó sería peor que la lista vacía.
+      if (o.status === "fulfilled") { setOperaciones(o.value.operaciones || []); setErrorOps(""); }
+      else setErrorOps("No pude cargar mis operaciones.");
       setContact({ email: p.value.email || "", phone: p.value.phone || "", whatsapp: p.value.whatsapp || "", address: p.value.address || "" });
       if (r.status === "fulfilled") { setRequests(r.value); setRequestsError(""); }
       else setRequestsError("No se pudo cargar el historial de solicitudes de cambio de razón social. Puede seguir usando el portal.");
@@ -103,7 +121,13 @@ export default function ClientPortal({ user, logout }) {
           datos de contacto. Por eso va arriba de todo: el portal existía desde
           antes, pero solo mostraba la cuenta —nombre, teléfono, contraseña—, y
           de la operación por la que el cliente entra no mostraba nada. */}
-      <MisOperaciones idiomaPreferido={profile.preferred_lang} />
+      <MisOperaciones lang={lang} setLang={setLang} operaciones={operaciones}
+                      error={errorOps} recargar={() => load({ background: true })} />
+
+      {/* La bandeja va DESPUÉS de las operaciones y antes de la cuenta: el
+          cliente entra a ver su embarque, y lo segundo que quiere es
+          preguntar algo sobre él. Sus datos de contacto van al final. */}
+      <MisComunicaciones lang={lang} operaciones={operaciones} />
 
       <section style={card}>
         <h2 style={{ marginTop: 0, color: "var(--accent)", fontSize: 18 }}>Cuenta de cliente</h2>

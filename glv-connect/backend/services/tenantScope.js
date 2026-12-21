@@ -533,6 +533,17 @@ const ORG_SCOPED = new Set([
   // se le hacen, así que acotarla acota las dos: las dos hijas se alcanzan solo
   // a través de ella.
   "client_operations",
+  // GOS-526 · Las conversaciones con el cliente.
+  //
+  // Adentro hay texto escrito a mano: lo que un cliente le contó a GLV de su
+  // negocio, lo que GLV le contestó, qué pidió y cuándo. Verlo desde otra
+  // empresa del grupo es leerle la correspondencia a un cliente que no es suyo,
+  // y eso es peor que ver las columnas de su embarque.
+  //
+  // `client_messages` NO entra a esta lista, y es a propósito: no tiene empresa
+  // propia y se alcanza SOLO a través de su hilo. Darle una columna de empresa
+  // sería tener el dato dos veces y dos oportunidades de que no coincidan.
+  "client_threads",
   // GOS-72 · El despacho terrestre y la liquidación de tarifa portuaria.
   //
   // Un despacho lleva la placa, el conductor, el flete y la carga: verlo desde
