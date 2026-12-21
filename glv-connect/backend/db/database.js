@@ -4774,6 +4774,9 @@ require("./schema/importCosting")(db);
 require("./schema/areaModules")(db);
 require("./schema/spaExcesos")(db);
 require("./schema/toleranciasMerma")(db);
+// GOS-526 · Va después de `clients`, `users`, `organizations` y
+// `operations_spine`, que son las cuatro tablas a las que le apunta llaves.
+require("./schema/comunicacionesDelCliente")(db, safeAlter);
 db.prepare(`INSERT OR IGNORE INTO modules (code, name, icon, category, sort_order, min_level, description, mythic_name, mythic_meaning)
   VALUES ('accounting','Contabilidad','ti-book','ADMIN',17,65,
           'Catálogo de cuentas por empresa, comprobante de diario con partida doble, cierre de período y balance de prueba',

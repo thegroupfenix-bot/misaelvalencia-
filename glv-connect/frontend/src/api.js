@@ -178,6 +178,20 @@ export const api = {
   // del cliente NO viaja: lo pone el servidor desde la sesión.
   getMisOperaciones: (signal) => request("GET", "/client-portal/operations", undefined, signal),
   getMiExpediente: (id, signal) => request("GET", `/client-portal/operations/${id}`, undefined, signal),
+  // GOS-526 · Comunicaciones y solicitudes. Una sola bandeja: solicitud,
+  // comunicación y alerta son el mismo hilo visto desde distintos lados.
+  getMisHilos: (signal) => request("GET", "/client-portal/threads", undefined, signal),
+  getMiHilo: (id, signal) => request("GET", `/client-portal/threads/${id}`, undefined, signal),
+  abrirMiSolicitud: (data) => request("POST", "/client-portal/threads", data),
+  responderMiHilo: (id, data) => request("POST", `/client-portal/threads/${id}/messages`, data),
+  // GOS-526 · El lado de GLV de las mismas conversaciones. Se acotan por
+  // EMPRESA y no por cliente: un funcionario es de una empresa, el cliente es
+  // del grupo.
+  getHilosDeClientes: (signal) => request("GET", "/client-reports/threads", undefined, signal),
+  getHiloDeCliente: (id, signal) => request("GET", `/client-reports/threads/${id}`, undefined, signal),
+  emitirComunicacion: (data) => request("POST", "/client-reports/threads", data),
+  responderHiloDeCliente: (id, data) => request("POST", `/client-reports/threads/${id}/messages`, data),
+  cerrarHiloDeCliente: (id) => request("PATCH", `/client-reports/threads/${id}/close`),
 
   // Documents
   getDocs:      (type) => request("GET", `/documents${type ? `?type=${type}` : ""}`),

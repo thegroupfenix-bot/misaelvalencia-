@@ -6,6 +6,7 @@ const { bitacora } = require("./_helpers"); // GOS-47 · escritor único de la b
 const pii = require("../utils/piiCrypto");
 const { authenticate } = require("../middleware/auth");
 const portal = require("../services/portalDelCliente");
+const hilos = require("../services/hilosDelCliente");
 
 const router = express.Router();
 router.use(authenticate);
@@ -146,6 +147,81 @@ router.get("/operations/:id", (req, res) => {
   // existencia de la operación de otro cliente también es información suya.
   if (!exp) return res.status(404).json({ error: "Operación no encontrada." });
   res.json(exp);
+});
+
+// ─── GOS-526 · MIS COMUNICACIONES Y SOLICITUDES ──────────────────────────────
+//
+// El dueño: «verá comunicaciones que se hayan emitido […] un módulo para generar
+// comunicaciones y solicitudes […] el cliente podrá enviar solicitudes por el
+// portal».
+//
+// Una bandeja sola, no tres: solicitud, comunicación y alerta son el mismo hilo
+// visto desde distintos lados. El servicio lo explica.
+//
+// El `client_id` sale del token en las cuatro rutas. No hay una sola en la que
+// el cliente pueda nombrar de qué cliente quiere ver los hilos.
+
+// GET /client-portal/threads
+router.get("/threads", (req, res) => {
+  const client = requireClient(req, res);
+  if (!client) return;
+  res.json({ hilos: hilos.misHilos(client.id) });
+});
+
+// GET /client-portal/threads/:id
+router.get("/threads/:id", (req, res) => {
+  const client = requireClient(req, res);
+  if (!client) return;
+  const h = hilos.hilo(client.id, req.params.id);
+  // 404 y no 403, igual que las operaciones: un 403 confirmaría que ese hilo
+  // existe, y adentro hay texto escrito a mano de otro cliente.
+  if (!h) return res.status(404).json({ error: "Conversación no encontrada." });
+  res.json(h);
+});
+
+// POST /client-portal/threads
+router.post("/threads", (req, res) => {
+  const client = requireClient(req, res);
+  if (!client) return;
+  const b = req.body || {};
+  const r = hilos.abrirSolicitud({
+    clientId: client.id, userId: req.user.id,
+    subject: b.subject, body: b.body, operationId: b.operation_id ?? null,
+  });
+  if (!r.ok) return res.status(400).json({ error: r.error });
+  // `bitacora` recibe un OBJETO, no argumentos sueltos. Lo escribí posicional
+  // y no fallaba: el helper lee `campos.action`, que en una cadena es
+  // `undefined`, y se devuelve sin escribir. O sea que la bitácora quedaba
+  // muda sin un solo error. Es el mismo silencio que esta sesión viene
+  // cerrando en otras partes.
+  bitacora(req, {
+    action: "CLIENT_THREAD_OPEN", entity: "client_thread", entityId: r.id,
+    clientId: client.id, ip: req.ip,
+    details: JSON.stringify({ thread_code: r.thread_code,
+                              operation_id: b.operation_id ?? null }),
+  });
+  res.status(201).json({ id: r.id, thread_code: r.thread_code });
+});
+
+// POST /client-portal/threads/:id/messages
+router.post("/threads/:id/messages", (req, res) => {
+  const client = requireClient(req, res);
+  if (!client) return;
+  const r = hilos.responderDelCliente({
+    clientId: client.id, userId: req.user.id,
+    threadId: req.params.id, body: (req.body || {}).body,
+  });
+  // El hilo que no es suyo responde 404 y no 400, por lo mismo de arriba.
+  if (!r.ok) {
+    return r.error === "THREAD_NOT_FOUND"
+      ? res.status(404).json({ error: "Conversación no encontrada." })
+      : res.status(400).json({ error: r.error });
+  }
+  bitacora(req, {
+    action: "CLIENT_THREAD_REPLY", entity: "client_thread",
+    entityId: Number(req.params.id), clientId: client.id, ip: req.ip,
+  });
+  res.status(201).json({ ok: true });
 });
 
 // GET /client-portal/name-change-requests

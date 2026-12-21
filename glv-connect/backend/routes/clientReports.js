@@ -7,6 +7,7 @@ const db      = require("../db/database");
 const { authenticate } = require("../middleware/auth");
 const { requirePerm }  = require("../services/permissionAccess");
 const cr = require("../services/clientReports");
+const hilos = require("../services/hilosDelCliente");
 const { topeLimite, audit, cifrasDelCuerpo } = require("./_helpers");
 // GOS-71 · Fase 5 del alcance en `client_operations`.
 //
@@ -496,6 +497,136 @@ router.get("/operations/:id/client-view", requirePerm(M, "VER"), (req, res) => {
     reports: enabled ? enabled.reports.filter(r => r.enabled)
                      : cr.applicableReports(summary.cargo_type, summary.operation_type),
   });
+});
+
+// ─── GOS-526 · EL LADO DE GLV DE LAS CONVERSACIONES CON EL CLIENTE ───────────
+//
+// Sin esto, el módulo de comunicaciones sería una bandeja donde el cliente
+// escribe y nadie contesta: una solicitud abierta que no se puede responder es
+// peor que no poder abrirla.
+//
+// El acotamiento acá es el de SIEMPRE en GOS —la empresa— y no el del portal.
+// Son dos reglas distintas a propósito: el cliente es del grupo y ve todo lo
+// suyo; un funcionario es de UNA empresa y ve lo de su empresa. El mismo hilo,
+// mirado desde los dos lados, se acota distinto.
+
+// GET /client-reports/threads
+router.get("/threads", requirePerm(M, "VER"), (req, res) => {
+  try {
+    // Con alias `t`, que es como `filtro` lo sabe hacer. La primera versión
+    // reemplazaba el nombre de la columna a mano sobre el SQL ya armado —y una
+    // consulta cuyo filtro depende de un reemplazo de texto es una consulta a
+    // la que alguien le cambia el alias y le apaga el acotamiento sin notarlo.
+    const a = filtro(req, "t");
+    const rows = db.prepare(`SELECT t.id, t.thread_code, t.kind, t.subject, t.status,
+        t.opened_by_client, t.client_id, t.operation_id, t.created_at,
+        t.answered_at, t.closed_at,
+        (SELECT c.name FROM clients c WHERE c.id = t.client_id) AS client_name,
+        (SELECT COUNT(*) FROM client_messages m WHERE m.thread_id = t.id
+          AND m.from_client = 1 AND m.read_at IS NULL) AS sin_leer
+      FROM client_threads t
+      WHERE ${a.sql}
+      ORDER BY (t.closed_at IS NOT NULL), t.created_at DESC
+      LIMIT 200`).all(...a.params);
+    return ok(res, { threads: rows });
+  } catch (e) {
+    console.error("[GET /client-reports/threads]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+// GET /client-reports/threads/:id
+router.get("/threads/:id", requirePerm(M, "VER"), (req, res) => {
+  try {
+    const a = filtro(req);
+    const t = db.prepare(`SELECT * FROM client_threads
+      WHERE id = ? AND ${a.sql}`).get(req.params.id, ...a.params);
+    if (!t) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+    // Abrir el hilo marca como leídos los mensajes DEL CLIENTE, igual que del
+    // otro lado: una bandeja que no se marca al leer miente sobre lo pendiente.
+    // ALCANCE COMPROBADO ARRIBA: la fila vino acotada por empresa.
+    db.prepare(`UPDATE client_messages SET read_at = datetime('now')
+      WHERE thread_id = ? AND from_client = 1 AND read_at IS NULL`).run(t.id);
+    // ALCANCE COMPROBADO ARRIBA: ídem.
+    const mensajes = db.prepare(`SELECT id, body, from_client, author_id, read_at,
+      created_at FROM client_messages WHERE thread_id = ? ORDER BY created_at, id`)
+      .all(t.id);
+    return ok(res, { thread: t, mensajes });
+  } catch (e) {
+    console.error("[GET /client-reports/threads/:id]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+// POST /client-reports/threads — GLV emite una comunicación o una alerta
+router.post("/threads", requirePerm(M, "CREAR"), (req, res) => {
+  try {
+    const b = req.body || {};
+    const r = hilos.emitirComunicacion({
+      clientId: b.client_id, userId: req.user.id,
+      organizationId: organizacionDe(req),
+      subject: b.subject, body: b.body, operationId: b.operation_id ?? null,
+    });
+    if (!r.ok) return bad(res, r.error);
+    audit(req, "CLIENT_THREAD_EMIT", "client_thread", r.id,
+      { thread_code: r.thread_code, client_id: b.client_id });
+    return ok(res, { id: r.id, thread_code: r.thread_code });
+  } catch (e) {
+    console.error("[POST /client-reports/threads]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+// POST /client-reports/threads/:id/messages — GLV responde
+router.post("/threads/:id/messages", requirePerm(M, "EDITAR"), (req, res) => {
+  try {
+    const a = filtro(req);
+    const t = db.prepare(`SELECT id, closed_at FROM client_threads
+      WHERE id = ? AND ${a.sql}`).get(req.params.id, ...a.params);
+    if (!t) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+    if (t.closed_at) return bad(res, "THREAD_CLOSED");
+    const texto = String((req.body || {}).body || "").trim();
+    if (!texto) return bad(res, "BODY_REQUIRED");
+    if (texto.length > 5000) return bad(res, "BODY_TOO_LONG");
+
+    db.transaction(() => {
+      // ALCANCE COMPROBADO ARRIBA: la fila vino acotada por empresa.
+      db.prepare(`INSERT INTO client_messages (thread_id, body, from_client, author_id)
+        VALUES (?,?,0,?)`).run(t.id, texto, req.user.id);
+      // ALCANCE COMPROBADO ARRIBA: ídem.
+      db.prepare(`UPDATE client_threads
+        SET status = 'RESPONDIDA', answered_at = COALESCE(answered_at, datetime('now'))
+        WHERE id = ?`).run(t.id);
+    })();
+    audit(req, "CLIENT_THREAD_ANSWER", "client_thread", t.id, {});
+    return ok(res, { ok: true });
+  } catch (e) {
+    console.error("[POST /client-reports/threads/:id/messages]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
+});
+
+// PATCH /client-reports/threads/:id/close
+//
+// Cerrar exige APROBAR y no EDITAR: cerrar un hilo deja al cliente SIN poder
+// escribir en él, y eso no es editar un campo.
+router.patch("/threads/:id/close", requirePerm(M, "APROBAR"), (req, res) => {
+  try {
+    const a = filtro(req);
+    const t = db.prepare(`SELECT id, closed_at FROM client_threads
+      WHERE id = ? AND ${a.sql}`).get(req.params.id, ...a.params);
+    if (!t) return res.status(404).json({ ok: false, error: "NOT_FOUND" });
+    if (t.closed_at) return bad(res, "THREAD_ALREADY_CLOSED");
+    // ALCANCE COMPROBADO ARRIBA: la fila vino acotada por empresa.
+    db.prepare(`UPDATE client_threads SET status = 'CERRADA',
+      closed_at = datetime('now'), closed_by = ? WHERE id = ?`)
+      .run(req.user.id, t.id);
+    audit(req, "CLIENT_THREAD_CLOSE", "client_thread", t.id, {});
+    return ok(res, { ok: true });
+  } catch (e) {
+    console.error("[PATCH /client-reports/threads/:id/close]", e.message);
+    return res.status(500).json({ ok: false, error: "SERVICE_ERROR" });
+  }
 });
 
 module.exports = router;

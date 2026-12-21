@@ -167,13 +167,47 @@ if (!IS_PRODUCTION) {
   console.log("[CORS] auto-allowed in dev: localhost, 127.0.0.1, *.up.railway.app");
 }
 
+// ─── GOS-527 · UN ORIGEN DESCONOCIDO NO PUEDE TUMBAR TODA LA APLICACIÓN ──────
+//
+// QUÉ PASABA, Y ES EL DEFECTO QUE DEJABA EL DOMINIO NUEVO EN BLANCO
+//
+// Acá iba `cb(new Error(...))`. El paquete `cors` pasa ese error a `next(err)`,
+// así que subía al manejador global y CUALQUIER petición que trajera un
+// `Origin` fuera de la lista respondía 500 —archivos estáticos incluidos—.
+//
+// Y Vite emite las etiquetas del bundle CON `crossorigin`:
+//
+//   <script type="module" crossorigin src="/assets/index-….js">
+//   <link rel="stylesheet" crossorigin href="/assets/index-….css">
+//
+// Ese atributo hace que el navegador pida el archivo en modo CORS y mande
+// `Origin` AUNQUE SEA DEL MISMO ORIGEN. Resultado en `gos.glvservicesexp.com`,
+// que no estaba en la lista: el HTML llegaba con 200, el bundle y la hoja de
+// estilos con 500, y la pantalla quedaba en blanco sin un solo mensaje. Por eso
+// `curl` veía la app —curl no manda `Origin`— y el navegador no.
+//
+// POR QUÉ `cb(null, false)` Y NO AGREGAR EL DOMINIO A LA LISTA
+//
+// Agregar el dominio hace falta igual, pero no arregla la causa: el día que
+// aparezca el cuarto dominio, o que alguien incruste la app, vuelve a pasar lo
+// mismo. Con `cb(null, false)` la respuesta sale NORMAL y sin las cabeceras de
+// CORS, que es lo que el navegador espera de un origen no permitido: él decide
+// si bloquea la LECTURA. Una respuesta del mismo origen no pasa por esa
+// comprobación, así que el bundle carga.
+//
+// MEDIDO, NO RAZONADO: con el mismo middleware y una página con
+// `<script crossorigin>` del mismo origen, `cb(new Error())` da 500 en el
+// bundle y deja `#root` vacío; `cb(null, false)` da 200 y la aplicación
+// arranca, CON EL DOMINIO FUERA DE LA LISTA.
 app.use(cors({
   origin(origin, cb) {
     if (isAllowedOrigin(origin)) {
       cb(null, true);
     } else {
       console.warn(`[CORS] Blocked origin: ${origin}`);
-      cb(new Error(`Origin ${origin} not allowed by CORS`));
+      // Sin cabeceras de CORS, no con un error: el error convertía un origen
+      // desconocido en un 500 de toda la aplicación.
+      cb(null, false);
     }
   },
   credentials: true,

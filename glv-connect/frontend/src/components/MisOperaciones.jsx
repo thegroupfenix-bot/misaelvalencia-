@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
+import { t, nombreEtapa, caja, titulo, vacio, boton,
+         SelectorDeIdioma } from "../portalIdioma.jsx";
 
 // GOS-525 · Mis operaciones — lo que el cliente ve de lo suyo.
 //
@@ -33,142 +35,9 @@ import { api } from "../api.js";
 // lee como un pendiente, y un pendiente falso en un portal de clientes termina
 // en una llamada preguntando por un documento que nunca iba a existir.
 
-// ─── IDIOMAS ────────────────────────────────────────────────────────────────
-//
-// Español e inglés completos, no un armazón con un idioma adentro. GLV vende a
-// la zona MENA, al Golfo Pérsico y a China: un portal que solo habla español
-// deja al comprador leyendo un tablero que no entiende.
-//
-// Cada texto está en los dos. Si mañana falta uno, cae al español y se ve —no
-// se rellena con la clave, que es como se publican pantallas con «portal.dossier.title»
-// impreso en la cara.
-const T = {
-  es: {
-    mis_operaciones: "Mis operaciones",
-    intro: "Acá está cada operación que tengo con GLV. Entro a una para ver sus documentos, sus pesos y en qué va.",
-    sin_operaciones: "Todavía no tengo operaciones registradas. Cuando GLV abra la primera, la veo acá.",
-    cargando: "Cargando mis operaciones…",
-    reintentar: "Reintentar",
-    error: "No pude cargar mis operaciones.",
-    volver: "← Volver a mis operaciones",
-    etapa: "Etapa",
-    estado: "Estado",
-    producto: "Producto",
-    cantidad: "Cantidad",
-    ruta: "Ruta",
-    buque: "Buque",
-    bl: "BL",
-    incoterm: "Incoterm",
-    abierta: "Abierta el",
-    cerrada: "Cerrada el",
-    ver: "Ver mi expediente",
-    pesos: "Mis pesos",
-    declarado: "Declarado",
-    recibido: "Recibido",
-    entregado: "Entregado",
-    sin_pesos: "Todavía no tengo pesos confirmados en esta operación.",
-    etapas: "En qué va mi operación",
-    sin_etapas: "Todavía no tengo etapas registradas en esta operación.",
-    reportes: "Lo que me corresponde en esta operación",
-    reportes_intro: "Cada operación es distinta, así que esta lista es la de ESTA operación y no una lista general.",
-    sin_reportes: "Todavía no está definido qué reportes me corresponden en esta operación. GLV lo define al abrir mi expediente.",
-    documentos: "Mis documentos",
-    sin_documentos: "Todavía no tengo documentos cargados en esta operación.",
-    evidencia: "Mis fotos y videos",
-    evidencia_alcance: "Estas son todas mis fotos y videos, de todas mis operaciones: el sistema todavía no las separa por operación.",
-    sin_evidencia: "Todavía no tengo fotos ni videos cargados.",
-    facturas: "Mis facturas",
-    sin_facturas: "Todavía no tengo facturas emitidas en esta operación.",
-    certificados: "Mis certificados",
-    sin_certificados: "Todavía no tengo certificados cargados en esta operación.",
-    aduanas: "Mis trámites de aduana",
-    aduanas_sin_enlace: "Mis trámites de aduana todavía no se pueden mostrar acá: el sistema los guarda aparte y aún no están enlazados a esta operación. No significa que no existan; significa que todavía no los puedo ver desde el portal.",
-    sin_aduanas: "Todavía no tengo trámites de aduana en esta operación.",
-    despachos: "Mis despachos",
-    sin_despachos: "Todavía no tengo despachos en esta operación.",
-    recibos: "Mis actas de recibo",
-    sin_recibos: "Todavía no tengo actas de recibo en esta operación.",
-    idioma: "Idioma",
-  },
-  en: {
-    mis_operaciones: "My operations",
-    intro: "Here is every operation I have with GLV. I open one to see its documents, its weights and where it stands.",
-    sin_operaciones: "I have no operations yet. When GLV opens the first one, I will see it here.",
-    cargando: "Loading my operations…",
-    reintentar: "Try again",
-    error: "I could not load my operations.",
-    volver: "← Back to my operations",
-    etapa: "Stage",
-    estado: "Status",
-    producto: "Product",
-    cantidad: "Quantity",
-    ruta: "Route",
-    buque: "Vessel",
-    bl: "B/L",
-    incoterm: "Incoterm",
-    abierta: "Opened on",
-    cerrada: "Closed on",
-    ver: "View my file",
-    pesos: "My weights",
-    declarado: "Declared",
-    recibido: "Received",
-    entregado: "Delivered",
-    sin_pesos: "I have no confirmed weights in this operation yet.",
-    etapas: "Where my operation stands",
-    sin_etapas: "I have no stages recorded in this operation yet.",
-    reportes: "What I am entitled to in this operation",
-    reportes_intro: "Every operation is different, so this list belongs to THIS operation and is not a general list.",
-    sin_reportes: "It is not yet defined which reports I am entitled to in this operation. GLV defines it when my file is opened.",
-    documentos: "My documents",
-    sin_documentos: "I have no documents uploaded in this operation yet.",
-    evidencia: "My photos and videos",
-    evidencia_alcance: "These are all my photos and videos, across all my operations: the system does not yet separate them per operation.",
-    sin_evidencia: "I have no photos or videos uploaded yet.",
-    facturas: "My invoices",
-    sin_facturas: "I have no invoices issued in this operation yet.",
-    certificados: "My certificates",
-    sin_certificados: "I have no certificates uploaded in this operation yet.",
-    aduanas: "My customs clearance",
-    aduanas_sin_enlace: "My customs files cannot be shown here yet: the system keeps them separately and they are not linked to this operation. It does not mean they do not exist; it means I cannot see them from the portal yet.",
-    sin_aduanas: "I have no customs files in this operation yet.",
-    despachos: "My dispatches",
-    sin_despachos: "I have no dispatches in this operation yet.",
-    recibos: "My receipt records",
-    sin_recibos: "I have no receipt records in this operation yet.",
-    idioma: "Language",
-  },
-};
-
-function t(lang, clave) {
-  // Si a un idioma le falta un texto, cae al español. NUNCA devuelve la clave:
-  // una pantalla con «sin_documentos» impreso en la cara es peor que una en
-  // otro idioma.
-  const d = T[lang] || T.es;
-  return d[clave] ?? T.es[clave] ?? "";
-}
-
-// Las etapas del espinazo, con nombre de persona y no de código.
-const ETAPA = {
-  es: { CLIENTE_KYC: "Verificación del cliente", COTIZACION: "Cotización",
-        CONTRATO: "Contrato", COMPRA: "Compra", LOGISTICA: "Logística",
-        ENTREGA: "Entrega", COSTOS: "Costos", CIERRE: "Cierre" },
-  en: { CLIENTE_KYC: "Client verification", COTIZACION: "Quotation",
-        CONTRATO: "Contract", COMPRA: "Purchase", LOGISTICA: "Logistics",
-        ENTREGA: "Delivery", COSTOS: "Costs", CIERRE: "Closing" },
-};
-const nombreEtapa = (lang, code) =>
-  (ETAPA[lang] || ETAPA.es)[code] || ETAPA.es[code] || code;
-
-const caja = {
-  background: "var(--surface)", border: "1px solid var(--line)",
-  borderRadius: 12, padding: 20, marginBottom: 16,
-};
-const titulo = { marginTop: 0, color: "var(--accent)", fontSize: 18 };
-const vacio = { color: "#6b7280", fontSize: 14, margin: "6px 0 0", lineHeight: 1.5 };
-const boton = {
-  background: "#1B2A4A", color: "#fff", border: 0, borderRadius: 7,
-  padding: "9px 13px", cursor: "pointer",
-};
+// Los textos y los estilos viven en `src/portalIdioma.jsx`, compartidos con
+// «Mis comunicaciones»: dos diccionarios para el mismo portal terminan con un
+// idioma agregado en una pantalla y no en la otra.
 
 function Bloque({ titulo: tit, vacioTexto, nota, items, children }) {
   return <section style={caja}>
@@ -183,27 +52,23 @@ function Fila({ children }) {
                      margin: "9px 0 0", fontSize: 14, color: "var(--fg)" }}>{children}</p>;
 }
 
-export default function MisOperaciones({ idiomaPreferido }) {
-  const [lang, setLang] = useState(
-    idiomaPreferido && T[idiomaPreferido] ? idiomaPreferido : "es");
-  const [ops, setOps] = useState(null);
-  const [error, setError] = useState("");
+// `lang` y `setLang` vienen de ARRIBA, del portal: con un idioma por pantalla,
+// el cliente cambia el de una y la otra se le queda en español.
+// `ops` tampoco se pide acá: lo pide el portal UNA vez y se lo pasa a esta
+// pantalla y a la de comunicaciones —que necesita la lista para que el cliente
+// elija sobre cuál operación escribe—. Dos componentes pidiendo la misma lista
+// son dos llamadas iguales y dos copias que pueden discrepar un segundo.
+export default function MisOperaciones({ lang, setLang, operaciones, error: errorLista,
+                                         recargar }) {
+  const ops = operaciones;
   const [abierta, setAbierta] = useState(null);     // id de la operación abierta
   const [exp, setExp] = useState(null);
   const [errorExp, setErrorExp] = useState("");
   const ctrl = useRef(null);
 
-  const cargar = async () => {
-    setError("");
-    try {
-      const r = await api.getMisOperaciones();
-      setOps(r.operaciones || []);
-    } catch (e) {
-      setOps([]);
-      setError(e.message || t(lang, "error"));
-    }
-  };
-  useEffect(() => { cargar(); return () => ctrl.current?.abort(); }, []);
+  const error = errorLista || "";
+  const cargar = recargar;
+  useEffect(() => () => ctrl.current?.abort(), []);
 
   const abrir = async (id) => {
     setAbierta(id); setExp(null); setErrorExp("");
@@ -211,15 +76,7 @@ export default function MisOperaciones({ idiomaPreferido }) {
     catch (e) { setErrorExp(e.message || t(lang, "error")); }
   };
 
-  const selector = <label style={{ fontSize: 13, color: "#6b7280" }}>
-    {t(lang, "idioma")}{" "}
-    <select value={lang} onChange={e => setLang(e.target.value)}
-            data-testid="portal-idioma"
-            style={{ padding: "4px 8px", borderRadius: 6, border: "1px solid var(--line)" }}>
-      <option value="es">Español</option>
-      <option value="en">English</option>
-    </select>
-  </label>;
+  const selector = <SelectorDeIdioma lang={lang} setLang={setLang} />;
 
   // ─── EL EXPEDIENTE DE UNA OPERACIÓN ───────────────────────────────────────
   if (abierta != null) {
